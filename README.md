@@ -8,8 +8,8 @@
 
 44 scenarios, 9 kinds of aim, 5 difficulties each, and a look you can make your own.
 
-![macOS 15 or later](https://img.shields.io/badge/macOS-15_or_later-0e0f11?style=flat-square)
-![Apple silicon](https://img.shields.io/badge/Apple_silicon-only-0e0f11?style=flat-square)
+![macOS 15 or later](https://img.shields.io/badge/macOS-15_or_later-3a4150?style=flat-square)
+![Apple silicon](https://img.shields.io/badge/Apple_silicon-only-3a4150?style=flat-square)
 ![Swift and Metal](https://img.shields.io/badge/Swift-Metal-ff5a36?style=flat-square)
 ![No dependencies](https://img.shields.io/badge/dependencies-none-6fc3a7?style=flat-square)
 
@@ -30,10 +30,16 @@ The fovea is the small spot in your eye that sees sharpest. The app is built aro
 
 It works offline. There are no accounts, ads or tracking, and the app contains no network code.
 
-| | |
-|---|---|
-| <img src="docs/images/clicking.webp" width="430" alt="Clicking large red targets on a grid"><br>**Clicking**: flicks, tiny targets and pure pace | <img src="docs/images/dynamic.webp" width="430" alt="Clicking yellow targets that drift around a blueprint room"><br>**Dynamic clicking**: targets that drift, fall, bounce and fly |
-| <img src="docs/images/tracking.webp" width="430" alt="Tracking a strafing bot in a concrete room"><br>**Tracking**: smooth paths and sudden changes of direction | <img src="docs/images/switching.webp" width="430" alt="Switching between moving targets in space"><br>**Switching**: finish one target, move to the next |
+<table>
+<tr>
+<td width="50%" align="center"><img src="docs/images/clicking.webp" width="100%" alt="Clicking large red targets on a grid"><br><b>Clicking</b>: flicks and tiny targets</td>
+<td width="50%" align="center"><img src="docs/images/dynamic.webp" width="100%" alt="Clicking yellow targets that drift around a blueprint room"><br><b>Dynamic clicking</b>: moving targets</td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="docs/images/tracking.webp" width="100%" alt="Tracking a strafing bot in a concrete room"><br><b>Tracking</b>: smooth and reactive</td>
+<td width="50%" align="center"><img src="docs/images/switching.webp" width="100%" alt="Switching between moving targets in space"><br><b>Switching</b>: one target to the next</td>
+</tr>
+</table>
 
 ## Install
 
@@ -362,14 +368,11 @@ scripts/              App icon and README pictures
 
 ```mermaid
 flowchart LR
-    M[Mouse, on its own thread] -->|time-stamped events| Q[(Input queue)]
-    subgraph R[Render thread, one frame at a time]
-      direction LR
-      A[Wait for GPU] --> B[Pace] --> C[Get a drawable] --> D[Read input] --> E[Simulate] --> F[Draw] --> G[Present]
-    end
-    Q --> D
-    G --> A
+    W["Wait for the GPU,<br>the pace and the display"] --> R["Read the<br>mouse"] --> S["Simulate"] --> D["Draw"] --> P["Present"]
+    Q[("Time-stamped<br>mouse events")] --> R
 ```
+
+The mouse runs on its own thread. Everything else happens in order on one render thread, once per frame.
 
 - **Input is read last.** All the waiting happens before the mouse is read, so each frame uses the newest movement.
 - **One frame in flight.** The CPU never queues work behind the GPU. In testing, two frames in flight or fewer drawables were no better.
