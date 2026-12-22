@@ -353,7 +353,8 @@ struct SettingsPage: View {
                     Text("Edge smoothing").font(.ui(13)).foregroundStyle(Color.dim); Seg(items: [(1, "Off"), (2, "2x"), (4, "4x")], sel: $m.settings.video.msaa)
                     Slide(label: "Render resolution", v: $m.settings.video.renderScale.d, range: 0.5...1, step: 0.05) { "\(Int(($0 * 100).rounded()))%" }
                     Text("Play on").font(.ui(13)).foregroundStyle(Color.dim); Chips(items: [("auto", "Fastest display")] + NSScreen.screens.map { ($0.localizedName, $0.localizedName) }, sel: $m.settings.video.display, min: 150)
-                    Flip(label: "Open in full screen", on: $m.settings.video.fullscreen, note: "Recommended. In a window, macOS adds about 10 ms of delay. Toggle now with Control Command F.")
+                    Text("Window").font(.ui(13)).foregroundStyle(Color.dim); Seg(items: [(true, "Full screen"), (false, "Window")], sel: $m.settings.video.fullscreen)
+                    Text("Fovea stays in this mode until you change it here or press Control Command F. In a window, macOS adds about 10 ms of delay.").font(.ui(11.5)).foregroundStyle(Color.faint).fixedSize(horizontal: false, vertical: true)
                     Flip(label: "Slow down when hot", on: $m.settings.video.thermalGuard, note: "Limits frames only when macOS reports serious heat.")
                 }.panel()
                 Group2(title: "During a run") { Flip(label: "Timer", on: $m.settings.hud.timer); Flip(label: "Score", on: $m.settings.hud.score); Flip(label: "Accuracy", on: $m.settings.hud.accuracy); Flip(label: "Frame rate and input delay", on: $m.settings.hud.perf); Slide(label: "Text size", v: $m.settings.hud.scale.d, range: 0.7...2) { "\(Int($0 * 100))%" }; Slide(label: "Countdown", v: $m.settings.hud.countdown.d, range: 0...5, step: 1) { $0 == 0 ? "None" : "\(Int($0)) s" } }.panel()

@@ -13,7 +13,15 @@ final class MetalView: NSView {
     override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); onResize?() }
     override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); onResize?() }
 }
-final class GameWindow: NSWindow { override var canBecomeKey: Bool { true }; override var canBecomeMain: Bool { true } }
+final class GameWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    var onToggle: (() -> Void)?
+    /// The menu item, its shortcut and the green button all land here, and change the setting rather than the window.
+    override func toggleFullScreen(_ sender: Any?) { onToggle?() }
+    func switchFullScreen() { super.toggleFullScreen(nil) }
+    override func keyDown(with e: NSEvent) { if e.keyCode != 53 { super.keyDown(with: e) } }   // Esc must never leave full screen
+}
 
 enum Page: String, CaseIterable { case train = "Train", routines = "Routines", lab = "Lab", progress = "Progress", look = "Look", settings = "Settings" }
 enum Stage { case menu, playing, paused, results }
@@ -32,6 +40,7 @@ final class AppModel: ObservableObject {
     @Published var bindingFire = false
     @Published var previewBody: BodyKind = .ball { didSet { updatePreview() } }
     @Published var hidStatus = ""
+    @Published var isFull = false
 
     let history = History(), audio = Audio(), input = InputHub()
     var engine: Engine!
@@ -56,6 +65,7 @@ final class AppModel: ObservableObject {
         if settings.input != old.input { input.setSource(settings.input); hidStatus = input.hidStatus }
         input.fireKey = settings.aim.fireKey
         if settings.video.renderScale != old.video.renderScale || settings.video.display != old.video.display { (NSApp.delegate as? AppDelegate)?.layoutChanged(moveDisplay: settings.video.display != old.video.display) }
+        if settings.video.fullscreen != old.video.fullscreen { (NSApp.delegate as? AppDelegate)?.applyWindowMode() }
         saveTimer?.invalidate()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in self.map { Store.save($0.settings) } }
     }
@@ -99,7 +109,8 @@ final class AppModel: ObservableObject {
         case (.paused, 15), (.results, 15): again(); return true
         case (.results, 36), (.results, 49): next(); return true
         case (.results, 53): toMenu(); return true
-        case (.menu, 36) where page == .train && !(window?.firstResponder is NSTextView): playSelected(); return true
+        case (.menu, 53): if window?.firstResponder is NSTextView { window?.makeFirstResponder(nil) }; return true
+        case (.menu, 36) where page == .train && settings.seenSetup && !(window?.firstResponder is NSTextView): playSelected(); return true
         default: return false
         }
     }
@@ -112,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let model = AppModel()
     var window: GameWindow!, metal: MetalView!
     private var activity: NSObjectProtocol?
-    private let windowed = CommandLine.arguments.contains("--windowed")
+    private var windowed = CommandLine.arguments.contains("--windowed")
 
     static func fastest() -> NSScreen? { NSScreen.screens.max { ($0.maximumFramesPerSecond, $0 == NSScreen.main ? 1 : 0) < ($1.maximumFramesPerSecond, $1 == NSScreen.main ? 1 : 0) } }
     func chosenScreen() -> NSScreen {
@@ -132,6 +143,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.collectionBehavior = [.fullScreenPrimary]; window.minSize = NSSize(width: 1040, height: 660)
         window.backgroundColor = .black; window.isReleasedWhenClosed = false; window.acceptsMouseMovedEvents = true; window.delegate = self
         window.appearance = NSAppearance(named: .darkAqua)
+        window.onToggle = { [weak self] in
+            guard let s = self else { return }
+            s.windowed = false; s.model.settings.video.fullscreen = !s.window.styleMask.contains(.fullScreen); s.applyWindowMode()
+        }
 
         let root = NSView(frame: NSRect(origin: .zero, size: size))
         metal = MetalView(frame: root.bounds); metal.autoresizingMask = [.width, .height]
@@ -139,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         do { model.engine = try Engine(layer: metal.metal, audio: model.audio, scale: Float(screen.backingScaleFactor)) } catch {
             let a = NSAlert(); a.messageText = "Fovea could not start its renderer"; a.informativeText = "\(error)"; a.runModal(); NSApp.terminate(nil); return
         }
-        model.window = window
+        model.window = window; model.input.window = window
         model.engine.onFinish = { [weak self] r in self?.model.finished(r) }
         model.audio.start(); model.audio.apply(model.settings.sound)
         model.input.onKey = { [weak self] k in self?.model.key(k) ?? false }
@@ -158,9 +173,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        if model.settings.video.fullscreen && !windowed { window.toggleFullScreen(nil) }
+        applyWindowMode()
         if CommandLine.arguments.contains("--bench") { Bench.start(self) }
         if CommandLine.arguments.contains("--e2e") { E2E.start(self) }
+        if CommandLine.arguments.contains("--e2e-window") { WindowTest.start(self) }
     }
 
     private func thermal() { let s = ProcessInfo.processInfo.thermalState; model.engine.setThermal(s == .serious || s == .critical) }
@@ -169,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if moveDisplay {
             let s = chosenScreen()
             if window.screen != s {
-                if window.styleMask.contains(.fullScreen) { pendingMove = true; window.toggleFullScreen(nil) } else { move(to: s) }
+                if window.styleMask.contains(.fullScreen) { pendingMove = true; applyWindowMode() } else { move(to: s) }
             }
         }
         guard let s = window.screen ?? NSScreen.main, model.engine != nil else { return }
@@ -186,16 +202,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var pendingMove = false
     private func move(to s: NSScreen) { let v = s.visibleFrame, f = window.frame; window.setFrameOrigin(NSPoint(x: v.midX - f.width / 2, y: v.midY - f.height / 2)) }
     func windowDidExitFullScreen(_ n: Notification) {
-        if pendingMove { pendingMove = false; move(to: chosenScreen()); DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.window.toggleFullScreen(nil) } }
+        if pendingMove { pendingMove = false; move(to: chosenScreen()) }
+        modeChanged()
     }
+    // The setting decides the window mode. Any change that did not come from it is undone.
+    private var changing = false, failures = 0
+    func applyWindowMode() {
+        let full = window.styleMask.contains(.fullScreen), want = model.settings.video.fullscreen && !windowed && !pendingMove
+        guard !changing, full != want else { return }
+        changing = true; window.switchFullScreen()
+        // If macOS drops the request there is no callback at all, so look again.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in if let s = self, s.changing { s.modeFailed() } }
+    }
+    private func modeChanged() {
+        changing = false; failures = 0; model.isFull = window.styleMask.contains(.fullScreen)
+        recheck(0.4)                               // macOS ignores a switch made inside its own callback
+    }
+    private func recheck(_ s: Double) { DispatchQueue.main.asyncAfter(deadline: .now() + s) { [weak self] in if NSApp.isActive { self?.applyWindowMode() } } }
+    private func modeFailed() { changing = false; failures += 1; if failures < 4 { recheck(1) } }
+    func windowDidFailToEnterFullScreen(_ w: NSWindow) { modeFailed() }
+    func windowDidFailToExitFullScreen(_ w: NSWindow) { modeFailed() }
+    func applicationDidBecomeActive(_ n: Notification) { if window != nil, window.isVisible { recheck(0.3) } }
     private var settled = false
     func windowDidEnterFullScreen(_ n: Notification) {
         // At launch macOS can open the full-screen space on another display. Correct that once.
-        if !settled { settled = true; if window.screen != chosenScreen() { layoutChanged(moveDisplay: true) } }
+        if !settled { settled = true; if window.screen != chosenScreen() {
+            changing = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.layoutChanged(moveDisplay: true) }; return
+        } }
+        modeChanged()
     }
     func applicationDidChangeScreenParameters(_ n: Notification) { layoutChanged(moveDisplay: false) }
     func windowDidChangeScreen(_ n: Notification) { layoutChanged(moveDisplay: false) }
-    func windowWillEnterFullScreen(_ n: Notification) { if model.stage == .playing { model.pause() } }
+    func windowWillEnterFullScreen(_ n: Notification) { changing = true; model.pause() }
+    func windowWillExitFullScreen(_ n: Notification) { changing = true; model.pause() }
     func windowDidResignKey(_ n: Notification) { model.pause() }
     func applicationDidResignActive(_ n: Notification) { model.pause() }
     func windowWillClose(_ n: Notification) { NSApp.terminate(nil) }

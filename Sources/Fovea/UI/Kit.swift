@@ -123,9 +123,10 @@ struct Swatch: View {
     @Binding var c: RGB
     @Local private var open = false
     @Local private var hex = ""
+    private var code: String { String(format: "%02X%02X%02X", Int(c.r * 255 + 0.5), Int(c.g * 255 + 0.5), Int(c.b * 255 + 0.5)) }
     static let palette: [UInt32] = [0xFF5A36, 0xE5342B, 0xFF3B6B, 0xFF8A3D, 0xFFB02E, 0xFFE14D, 0xB8F04A, 0x3DFF6E, 0x31D6C4, 0x29F3FF, 0x4E8DFF, 0x3F5BFF, 0x8B5CFF, 0xD05BFF, 0xF2EFE8, 0xFFFFFF, 0xC9CDD2, 0x7C8596, 0x4C535F, 0x2D3138, 0x212429, 0x101114, 0x0F3A6B, 0x12062E]
     var body: some View {
-        Button { hex = String(format: "%02X%02X%02X", Int(c.r * 255 + 0.5), Int(c.g * 255 + 0.5), Int(c.b * 255 + 0.5)); open = true } label: {
+        Button { hex = code; open = true } label: {
             HStack { Text(label).font(.ui(13)).foregroundStyle(Color.dim); Spacer(); RoundedRectangle(cornerRadius: S(5)).fill(Color(c)).overlay(RoundedRectangle(cornerRadius: S(5)).stroke(Color.text.opacity(0.25))).frame(width: S(44), height: S(22)) }.contentShape(Rectangle())
         }.buttonStyle(.plain)
         .popover(isPresented: $open) {
@@ -135,7 +136,10 @@ struct Swatch: View {
                 }
                 HStack {
                     Text("#").foregroundStyle(Color.dim)
-                    TextField("Hex", text: $hex).textFieldStyle(.roundedBorder).frame(width: S(90)).onSubmit { if let v = UInt32(hex.replacingOccurrences(of: "#", with: ""), radix: 16) { c = RGB(v) } }
+                    TextField("Hex", text: $hex).textFieldStyle(.roundedBorder).frame(width: S(90)).onChange(of: hex) { _, h in
+                        let s = h.replacingOccurrences(of: "#", with: "").uppercased()
+                        if s.count == 6, s != code, let v = UInt32(s, radix: 16) { c = RGB(v) }
+                    }
                     ColorPicker("", selection: Binding(get: { Color(c) }, set: { n in if let q = NSColor(n).usingColorSpace(.sRGB) { c = RGB(Float(q.redComponent), Float(q.greenComponent), Float(q.blueComponent)) } }), supportsOpacity: false).labelsHidden()
                 }
             }.padding(S(14)).background(Color.panel)

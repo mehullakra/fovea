@@ -410,13 +410,14 @@ Run these with `dist/Fovea.app/Contents/MacOS/Fovea`:
 | Flag | What it does |
 |---|---|
 | `--selftest` | Plays every scenario at every difficulty with the simulated player. Also checks hit detection, sensitivity conversion, the generator and ranks. No window |
-| `--windowed --e2e` | Tests the real app: input, pause, results, saving and switching looks |
+| `--windowed --e2e` | Tests the real app: input, pause, runs and routines ending, typed settings, saving and switching looks |
+| `--e2e-window` | Checks that full screen and window mode only change when you change them. Takes over the screen for about 25 seconds |
 | `--bench 10 --settle 4` | Measures fps and delay on your display for 10 seconds. Add `--mode uncapped` or `--scenario juke` to compare |
 | `--calibrate` | Prints new rank scores |
 | `--shots <folder>` | Renders every theme, background and target |
 | `--demo <folder>` | Renders the gameplay clips on this page |
 
-Set `FOVEA_DATA` to a spare folder so tests stay out of your own scores. `--e2e` won't run without it.
+Set `FOVEA_DATA` to a spare folder so tests stay out of your own scores. `--e2e` and `--e2e-window` won't run without it.
 
 ```bash
 FOVEA_DATA=$(mktemp -d) dist/Fovea.app/Contents/MacOS/Fovea --windowed --e2e

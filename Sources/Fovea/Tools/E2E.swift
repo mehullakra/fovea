@@ -42,12 +42,36 @@ enum E2E {
             main { m.start(Routine(id: "t", name: "Test", blurb: "", items: ["roundup", "juke"])) }; wait(3); let q = m.engine.probe()
             ok(q.kills > 2, "live engine: simulated player got \(q.kills) kills in 3 s")
             main { m.toMenu(); ok(m.stage == .menu && m.routine == nil, "quit returns to the menu") }
+            // Every run must end on its own, and a routine must carry on to its next scenario.
+            func ends(_ s: Double) -> Bool { let e = fv_now() + s; while fv_now() < e { var r = false; main { r = m.stage == .results }; if r { return true }; wait(0.02) }; return false }
+            var short = Catalog.byId["gridlock"]!.spec(0); short.duration = 0.35
+            var ended = 0; for _ in 0..<16 { main { m.play(short) }; if ends(1.5) { ended += 1 }; main { m.toMenu() } }
+            ok(ended == 16, "\(ended) of 16 runs end when the timer does")
+            main { m.settings.custom = ["t1", "t2"].map { var c = short; c.id = $0; c.name = $0; return c }; m.start(Routine(id: "t", name: "Test", blurb: "", items: ["t1", "t2"])) }
+            ok(ends(1.5), "routine: first scenario ends"); main { m.next(); ok(m.stage == .playing && m.current?.id == "t2", "routine: moves to the second scenario") }
+            ok(ends(1.5), "routine: second scenario ends"); main { m.next(); ok(m.stage == .menu, "routine: returns to the menu after the last") }
+            // Numbers typed into the setup screen are kept without pressing Return.
+            func fields() -> [NSTextField] { func all(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? v.subviews.flatMap(all) }; return all(m.host!).sorted { $0.convert(NSPoint.zero, to: nil).x < $1.convert(NSPoint.zero, to: nil).x } }
+            func type(_ i: Int, _ s: String) {
+                main { d.window.makeFirstResponder(fields()[i]) }; wait(0.15)
+                main { if let e = d.window.firstResponder as? NSTextView { e.selectAll(nil); e.insertText("", replacementRange: e.selectedRange()); for c in s { e.insertText(String(c), replacementRange: e.selectedRange()) } } }; wait(0.15)
+            }
+            main { var s = Settings(); s.aim.dpi = 800; s.hud.countdown = 0; m.settings = s; m.page = .train }; wait(0.4)
+            main { ok(fields().count == 2, "setup shows \(fields().count) number fields") }
+            type(1, "1600"); type(0, "27.5"); main { m.settings.seenSetup = true }; wait(0.8)
+            let kept = Store.loadSettings().aim; ok(kept.value == 27.5 && kept.dpi == 1600, "typed sensitivity is saved on Start training: \(kept.value) cm at \(Int(kept.dpi)) DPI")
+            main { m.page = .settings }; wait(0.4); type(0, "33"); main { m.page = .train }; wait(0.8)
+            ok(Store.loadSettings().aim.value == 33, "typed sensitivity is saved when leaving Settings")
+            main { m.page = .settings }; wait(0.4); type(0, "")
+            main { ok(m.settings.aim.value == 33, "an empty field keeps the last number"); m.settings.aim.convert(to: .valorant) }; wait(0.2)
+            main { let v = m.settings.aim.value; ok(fields().first.flatMap { Double($0.stringValue) }.map { abs($0 - v) < 0.0001 } ?? false, "switching game while typing shows the converted number"); m.page = .train }; wait(0.4)
+            main { ok(abs(m.settings.aim.cm360 - 33) < 0.01, "and keeps the same turn distance") }
             // Changing every look option during play must not disturb the run.
             main { m.play(Catalog.byId["hydra"]!.spec(1)) }
             for (i, st) in ArenaStyle.allCases.enumerated() { main { m.settings.arena.style = st; m.settings.target.material = TargetMaterial.allCases[i % 7]; m.settings.target.pattern = TargetPattern.allCases[i % 6]; m.settings.target.shape = TargetShape.allCases[i % 6]; m.settings.video.msaa = [1, 2, 4][i % 3] }; wait(0.09) }
             let z = m.engine.probe(); ok(z.running && z.playing, "all \(ArenaStyle.allCases.count) arenas, materials and patterns switch live")
             main { m.toMenu(); m.settings = Settings(); m.history.flush() }
-            let reload = History().runs.count; ok(reload == before + 1, "history reloads from disk (\(reload) runs)")
+            let reload = History().runs.count; ok(reload == m.history.runs.count && reload > before, "history reloads from disk (\(reload) runs)")
             print("\(n - bad)/\(n) end-to-end checks passed"); fflush(stdout); exit(bad == 0 ? 0 : 1)
         }
     }

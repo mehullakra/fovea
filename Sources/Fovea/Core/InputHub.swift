@@ -14,6 +14,7 @@ final class InputHub {
     var fireKey = -1
     private(set) var capturing = false
     var onKey: ((UInt16) -> Bool)?            // return true to swallow
+    weak var window: NSWindow?                // the game window; keys in panels and popovers are left alone
     private let q = DispatchQueue(label: "fovea.mouse", qos: .userInteractive)
     private var monitor: Any?
     private var observers: [Any] = []
@@ -40,7 +41,8 @@ final class InputHub {
         observers.append(c.addObserver(forName: .GCMouseDidDisconnect, object: nil, queue: .main) { [weak self] _ in self?.names() })
         GCMouse.mice().forEach(attach)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .keyDown, .keyUp, .scrollWheel]) { [weak self] e in
-            self?.handle(e) ?? e
+            guard let self else { return e }
+            return self.handle(e)                  // nil swallows the event, so never fall back to e here
         }
     }
     private func names() { pointerNames = GCMouse.mice().compactMap { $0.vendorName } }
@@ -75,6 +77,9 @@ final class InputHub {
     private func handle(_ e: NSEvent) -> NSEvent? {
         switch e.type {
         case .keyDown:
+            if !capturing, let w = e.window, w !== window { return e }
+            // Esc belongs to Fovea. If macOS sees it, even as a key repeat, it leaves full screen.
+            if e.keyCode == 53 { if !e.isARepeat { _ = onKey?(53) }; return nil }
             if capturing, Int(e.keyCode) == fireKey { if !e.isARepeat { fv_input_push(e.timestamp, 0, 0, Int32(FV_FIRE_DOWN), 0) }; return nil }
             if !e.isARepeat, onKey?(e.keyCode) == true { return nil }
             if capturing {
@@ -87,19 +92,19 @@ final class InputHub {
             fv_input_push(e.timestamp, 0, 0, Int32(FV_KEY_UP), Int32(e.keyCode)); return e
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             sysMeter.tick(e.timestamp)
-            guard capturing else { return e }
+            guard capturing else { return e }          // mouse events always pass on; during a run nothing under them reacts
             if source == .system { fv_input_push(e.timestamp, Float(e.deltaX), Float(-e.deltaY), Int32(FV_MOVE), 0) }
             else if source == .raw {
                 // If the pointer clearly moves but no raw data arrives, fall back so the game stays playable.
                 sysMotion += 1
                 if sysMotion > 60 && rawMeter.total == rawAtStart { source = .system }
             }
-            return nil
+            return e
         case .leftMouseDown, .leftMouseUp:
             guard capturing else { return e }
             if source == .system { fv_input_push(e.timestamp, 0, 0, Int32(e.type == .leftMouseDown ? FV_FIRE_DOWN : FV_FIRE_UP), 0) }
-            return nil
-        default: return capturing ? nil : e
+            return e
+        default: return e
         }
     }
 

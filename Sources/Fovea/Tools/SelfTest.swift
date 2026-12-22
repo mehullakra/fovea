@@ -68,6 +68,17 @@ enum SelfTest {
         }
         for i in fr.indices { let a = frs[i * 2], b = frs[i * 2 + 1]; ok(abs(a - b) / max(a, b) < 0.08, "\(fr[i]): frame rate changes score \(a) vs \(b)") }
 
+        // Every run ends when its time is up, however the frames happen to fall.
+        let ends = parallel(400) { i -> Double? in
+            var sp = Catalog.byId["gridlock"]!.spec(i % 5); sp.duration = [10, 30, 60, 90][i % 4]
+            let s = Sim(sp, seed: UInt64(i)); var rng = RNG(UInt64(i) &+ 900), t = 5000 + Double(rng.u()) * 9
+            s.start(at: t); let stop = t + sp.duration + 0.05
+            while t < stop && !s.finished { t += 0.002 + 0.0005 * Double(rng.gauss()); s.advance(to: t); s.events.removeAll() }
+            return s.finished ? nil : sp.duration - s.elapsed
+        }
+        let stuck = ends.compactMap { $0 }
+        ok(stuck.isEmpty, "\(stuck.count) of \(ends.count) runs never ended, stuck \(stuck.max() ?? 0) s short")
+
         // 4. Every cosmetic shape covers the same area as the sphere, and the hitbox matches its mesh.
         for sh in TargetShape.allCases {
             var sp = ScenarioSpec(); sp.size = 4; sp.yaw = 0.01; sp.pitchLo = -0.01; sp.pitchHi = 0.01; sp.count = 1

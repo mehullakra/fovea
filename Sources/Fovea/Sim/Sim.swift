@@ -617,6 +617,8 @@ final class Sim {
             let dt = min(left, 0.002)
             step(Float(dt)); left -= dt
         }
+        // Rounding can leave the clock a hair short of the end, too little to simulate. Without this the run never finishes.
+        if spec.duration - elapsed < 1e-6 { elapsed = spec.duration; if Int(elapsed) > timeline.count { timeline.append(Float(score)) } }
         if t > now { now = t }
     }
 

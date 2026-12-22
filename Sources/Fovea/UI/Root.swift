@@ -39,10 +39,9 @@ struct TopBar: View {
             Text(String(format: "%.1f cm/360°", m.settings.aim.cm360) + "   FOV \(Int(m.settings.aim.fov))   " + m.screenName).font(.num(12, .regular)).foregroundStyle(Color.faint)
             Button { NSApp.terminate(nil) } label: { Image(systemName: "power").font(.ui(13)).foregroundStyle(Color.faint) }.buttonStyle(.plain).help("Quit Fovea")
         }
-        .padding(.horizontal, S(28)).padding(.leading, isWindowed ? S(56) : 0).frame(height: S(60)).background(Color.ink)
+        .padding(.horizontal, S(28)).padding(.leading, m.isFull ? 0 : S(56)).frame(height: S(60)).background(Color.ink)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }
     }
-    private var isWindowed: Bool { !(m.window?.styleMask.contains(.fullScreen) ?? false) }
 }
 
 struct SetupView: View {
@@ -79,14 +78,24 @@ struct Field: View {
     @Binding var v: Double
     var digits = 2
     @Local private var t = ""
+    @Local private var before = 0.0        // value to return to if the text is left empty or invalid
+    @Local private var typed = -1.0        // last value set from this field, to tell typing from outside changes
     @FocusState private var f: Bool
-    private func show() { t = digits == 0 ? String(Int(v.rounded())) : String(format: "%.\(digits)f", v).replacingOccurrences(of: #"(\.\d*?)0+$"#, with: "$1", options: .regularExpression).replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression) }
-    private func commit() { if let n = Double(t.replacingOccurrences(of: ",", with: ".")), n > 0, n < 100000 { v = n }; show() }
+    private var shown: String { digits == 0 ? String(Int(v.rounded())) : String(format: "%.\(digits)f", v).replacingOccurrences(of: #"(\.\d*?)0+$"#, with: "$1", options: .regularExpression).replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression) }
+    /// Saves on every keystroke. Waiting for Return or a lost focus drops the number when a button closes the page.
+    private func edited() {
+        guard f, t != shown else { return }
+        let n = Double(t.replacingOccurrences(of: ",", with: ".")).flatMap { $0 > 0 && $0 < 100000 ? $0 : nil } ?? before
+        typed = n; if n != v { v = n }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: S(6)) {
             Text(label).font(.ui(12.5)).foregroundStyle(Color.dim)
             TextField("", text: $t).textFieldStyle(.plain).font(.num(15)).padding(.horizontal, S(10)).frame(height: S(34)).background(RoundedRectangle(cornerRadius: S(7)).fill(Color.raised)).overlay(RoundedRectangle(cornerRadius: S(7)).stroke(f ? Color.accent : Color.line))
-                .focused($f).onSubmit(commit).onChange(of: f) { _, on in if !on { commit() } }.onAppear(perform: show).onChange(of: v) { _, _ in if !f { show() } }
+                .focused($f).onSubmit { t = shown }.onAppear { t = shown; before = v }
+                .onChange(of: t) { _, _ in edited() }
+                .onChange(of: f) { _, on in typed = -1; before = v; if !on { t = shown } }
+                .onChange(of: v) { _, n in if n != typed { typed = -1; before = n; t = shown } }
         }.frame(maxWidth: .infinity)
     }
 }
