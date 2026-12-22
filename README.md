@@ -446,4 +446,4 @@ Found a problem? [Open an issue](../../issues) with your Mac model, macOS versio
 
 ## Licence
 
-No licence has been added yet, so the usual copyright rules apply. Please ask before reusing the code.
+Fovea is released under the [MIT licence](LICENSE). You can use, change and share it, as long as you keep the copyright notice.
