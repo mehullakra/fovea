@@ -5,7 +5,7 @@ enum Generator {
     static func make(_ type: AimType, tier: Int, seed: UInt64) -> ScenarioSpec {
         var g = RNG(seed)
         // Start from a real scenario of that type, then vary what defines it.
-        let pool = Catalog.of(type).filter { !["greenlight", "crossing", "stopandpop"].contains($0.id) }
+        let pool = Catalog.of(type).filter { !["greenlight", "crossing", "stopandpop", "aboutface"].contains($0.id) }
         var s = pool[Int(g.next() % UInt64(pool.count))].spec(tier)
         func j(_ v: Float, _ a: Float) -> Float { v * g.r(1 - a, 1 + a) }
         s.size = j(s.size, 0.22)
@@ -21,7 +21,10 @@ enum Generator {
         // Swap the movement for another that suits the type.
         let motions: [Motion]
         switch type {
-        case .dynamic: motions = [.bounce, .strafe, .wander, .hop]
+        case .dynamic: motions = [.strafe, .wander, .hop]
+        case .linear: motions = [.bounce]
+        case .control: motions = [.wander, .strafe]
+        case .stability: motions = [.bounce, .wander]
         case .smooth: motions = [.wander, .sine]
         case .reactive: motions = [.strafe, .dash, .blink]
         case .speedSwitch: motions = [.bounce, .still]
@@ -30,7 +33,7 @@ enum Generator {
         }
         if s.body == .ball, !motions.isEmpty, !s.wave, ![.toss, .fall, .orbit].contains(s.motion), g.u() < 0.6 {
             s.motion = motions[Int(g.next() % UInt64(motions.count))]
-            if s.motion == .hop { s.accel = 60 + 12 * Float(tier) } else if s.motion == .dash { s.accel = 900 }
+            if type == .control { s.accel = 60 + 18 * Float(tier); s.speedVar = max(s.speedVar, 0.35) } else if s.motion == .hop { s.accel = 60 + 12 * Float(tier) } else if s.motion == .dash { s.accel = 900 }
             if s.motion == .strafe || s.motion == .blink || s.motion == .wander { s.vertical = g.r(0.4, 1) }
             if s.motion != .still && s.speed < 4 { s.speed = 6 + 5 * Float(tier) }
         }

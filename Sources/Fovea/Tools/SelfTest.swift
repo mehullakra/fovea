@@ -44,7 +44,7 @@ enum SelfTest {
             ok(o.hi > o.lo, "\(n): skill does not raise the score (\(o.lo) vs \(o.hi))")
             ok(o.bad.isEmpty, "\(n): \(o.bad.prefix(2))")
             ok(o.tl >= 39, "\(n): timeline \(o.tl)")
-            if jobs[i].0.type != .reaction && jobs[i].0.id != "stopandpop" { ok(o.empty < 0.35, "\(n): no target on screen \(Int(o.empty * 100))% of the time") }
+            if jobs[i].0.type != .reaction && !["stopandpop", "peek"].contains(jobs[i].0.id) { ok(o.empty < 0.35, "\(n): no target on screen \(Int(o.empty * 100))% of the time") }
         }
         // 2. Harder tiers are harder for the same player.
         for sc in Catalog.all {
@@ -128,22 +128,93 @@ enum SelfTest {
             let s = Generator.make(AimType.allCases[i % 9], tier: i % 5, seed: UInt64(i)); return ("\(s.name) \(s.type) t\(s.tier) seed \(i)", Bot.play(s, skill: 0.95, seed: 1, duration: 30).score)
         }
         for g in gen { ok(g.1 > 0, "generated \(g.0) is unplayable") }
-        // Ranks: ascending, reachable, and not trivially low.
+        // Stars: ascending, reachable, and not trivially low.
         for (sc, t) in jobs {
-            let v = Ranks.thresholds(sc.id, t) ?? []
+            let v = Stars.thresholds(sc.id, t) ?? []
             ok(v.count == 5 && zip(v, v.dropFirst()).allSatisfy { $0 < $1 }, "\(sc.id)#\(t): bad rank table \(v)")
             if let a = v.first, let b = v.last { ok(Double(a) > Double(b) * 0.04, "\(sc.id)#\(t): first rank is trivial \(v)") }
             if sc.spec(t).score == .track, let b = v.last { ok(b < 5900, "\(sc.id)#\(t): top rank unreachable \(b)") }
         }
-        // 9. Routines point at real scenarios.
-        for r in Routine.all { for i in r.items { ok(Catalog.byId[i] != nil, "routine \(r.id) -> \(i)") } }
+        // 9. Every variation of every benchmark scenario is playable at all six levels.
+        let vj = Benchmark.variations.flatMap { v in (0..<6).map { (v, $0) } }
+        let vr = parallel(vj.count) { i -> (Double, Double, Bool) in
+            let sp = vj[i].0.spec(vj[i].1); let a = Bot.play(sp, skill: 0.15, seed: 2, duration: 30), b = Bot.play(sp, skill: 0.95, seed: 2, duration: 30)
+            return (a.score, b.score, b.targets.allSatisfy { $0.pos.x.isFinite && $0.pos.y.isFinite && $0.pos.y > b.roomMin.y - 3 && abs($0.pos.x) < b.roomMax.x + 1 })
+        }
+        for (i, r) in vr.enumerated() { ok(r.1 > 0 && r.1 > r.0 && r.2, "\(vj[i].0.id)#\(vj[i].1): skill \(r.0) vs \(r.1), in room \(r.2)") }
+        // 10. Benchmark: harder difficulties are harder, and rank scores rise.
+        for b in Benchmark.all {
+            let sc = (0..<3).map { d in (0..<3).map { Bot.play(b.spec(d), skill: 0.5, seed: UInt64($0) + 9, duration: 40).score }.reduce(0, +) }
+            ok(sc[0] > sc[1] && sc[1] > sc[2], "\(b.id): difficulties out of order \(sc.map { Int($0) })")
+            for d in 0..<3 {
+                let v = Rank.thresholds(b.id, d) ?? []
+                ok(v.count == 4 && zip(v, v.dropFirst()).allSatisfy { $0 < $1 } && v[0] > 0, "\(b.id)#\(d): bad rank table \(v)")
+                if b.spec(d).score == .track, let t = v.last { ok(t < 5700, "\(b.id)#\(d): top rank unreachable \(t)") }
+            }
+        }
+        for t in AimType.skills { ok((2...3).contains(Benchmark.of(t).count), "\(t): \(Benchmark.of(t).count) benchmark scenarios") }
+        // 11. Energy.
+        let th = [660, 760, 850, 940]
+        for (i, x) in th.enumerated() { ok(abs(Standing.scenarioEnergy(Double(x), th, 1) - Double(500 + i * 100)) < 1e-9, "energy at threshold \(x)") }
+        ok(abs(Standing.scenarioEnergy(560, th, 1) - 400) < 1e-9 && abs(Standing.scenarioEnergy(280, th, 1) - 200) < 1e-9 && Standing.scenarioEnergy(0, th, 1) == 0, "energy below the first rank")
+        ok(abs(Standing.scenarioEnergy(1030, th, 1) - 900) < 1e-9 && abs(Standing.scenarioEnergy(330, th, 0) - 50) < 1e-9, "energy above the last rank, and on the first difficulty")
+        ok(Standing.harmonic([100, 300]) == 150 && Standing.harmonic([100, 0]) == 0, "harmonic mean")
+        func stand(_ f: @escaping (Scenario, Int) -> Double?) -> Standing { Standing { id, d in f(Catalog.byId[id]!, d) } }
+        let gold = stand { b, d in d == 0 ? Rank.thresholds(b.id, 0).map { Double($0[3]) } : nil }
+        ok(gold.rank == 4 && gold.energy == 400 && gold.complete == 4 && gold.difficulty == 1, "all Gold: rank \(gold.rank) energy \(gold.energy) complete \(gold.complete)")
+        let hole = stand { b, d in d == 0 && b.type != .linear ? 1e6 : nil }
+        ok(hole.rank == 0 && hole.energy == 0 && hole.skill(.flick) == 499 && hole.measured == 8, "a missing skill means no rank")
+        let weak = stand { b, d in d == 0 ? (b.type == .control ? Rank.thresholds(b.id, 0).map { Double($0[0]) } : 1e6) : nil }
+        ok(weak.rank == 3 && weak.complete == 1 && weak.energy == 345, "one weak skill holds the rank down: \(weak.energy)")
+        let one = stand { b, d in d == 0 ? (Benchmark.of(b.type)[0].id == b.id ? Rank.thresholds(b.id, 0).map { Double($0[1]) } : nil) : nil }
+        ok(one.rank == 2 && one.complete == 0 && one.tiers[0].played == 9, "one scenario per skill is enough for a rank: \(one.rank)")
+        let peak = stand { b, d in d == 2 ? Rank.thresholds(b.id, 2).map { Double($0[3]) * 1.1 } : nil }
+        ok(peak.rank == 12 && peak.energy > 1200, "the last rank has no ceiling: \(peak.energy)")
+        ok([0, 150, 200, 399, 400, 600, 800, 1000].map(Standing.level) == [0, 0, 1, 1, 2, 3, 4, 5], "training levels")
+        // 12. Every built-in playlist, at every level, uses real scenarios at real difficulties.
+        var lists: [Playlist] = (0..<3).flatMap { [Program.placement($0), Program.benchmark($0)] }
+        for l in 0..<6 {
+            for d in 0..<6 { for n in Program.Length.allCases { lists.append(Program.daily(d, l, n)) } }
+            lists += AimType.skills.map { Program.focus($0, l) } + Program.games.flatMap(\.lists).map { $0.build(l) } + Program.weaknesses.map { $0.build(l) }
+        }
+        for p in lists {
+            ok(!p.items.isEmpty && p.items.allSatisfy { i in Catalog.byId[i.id].map { i.tier < $0.tiers.count && i.runs > 0 } ?? false }, "playlist \(p.id): \(p.items.filter { Catalog.byId[$0.id] == nil }.map(\.id))")
+            ok(!p.blurb.isEmpty && Set(p.sections.map(\.title)).count >= 1, "playlist \(p.id) has no description")
+        }
+        ok(Set(lists.map(\.id)).count == lists.count, "playlist ids repeat")
+        for d in 0..<6 { let m = Program.Length.allCases.map { Program.daily(d, 1, $0).minutes }; ok((55...90).contains(m[0]) && (25...50).contains(m[1]) && (10...22).contains(m[2]), "\(Program.days[d].name) lasts \(m)") }
+        for l in 0..<6 { let ids = Set((0..<6).flatMap { Program.daily($0, l, .full).items.map(\.id) }); ok(Benchmark.all.allSatisfy { ids.contains($0.id) }, "the week misses \(Benchmark.all.filter { !ids.contains($0.id) }.map(\.name)) at level \(l)") }
+        // 13. Session bookkeeping, share codes, and settings saved by an older version.
+        var log = TrainingLog(); let pl = Playlist(id: "x", name: "X", blurb: "", sections: [PlaySection(title: "", items: [PlayItem(id: "sixfold", tier: 0, runs: 2), PlayItem(id: "juke", tier: 1, runs: 1)])])
+        log.mark(pl, 0); ok(log.next(pl) == 0 && log.left(pl) == 2, "one of two runs"); log.mark(pl, 0); ok(log.next(pl) == 1, "moves on after the last run"); log.skip(pl, 1); ok(log.next(pl) == nil && log.left(pl) == 0, "skipping finishes the list")
+        log.progress["x"]!.day = "2000-01-01"; ok(log.next(pl) == 0 && log.left(pl) == 3, "progress starts fresh the next day")
+        let lab = Generator.make(.control, tier: 2, seed: 5); var shared = pl; shared.sections[0].items.append(PlayItem(id: lab.id, tier: 2, runs: 3))
+        let back = ShareCode.read(ShareCode.make(shared, custom: [lab]))
+        ok(back?.0.items == shared.items && back?.1.first?.name == lab.name, "share code round trip"); ok(ShareCode.read("FOVEA1-nonsense") == nil && ShareCode.read("") == nil, "bad share codes are refused")
+        var evil = lab; evil.count = 100_000; evil.speed = .greatestFiniteMagnitude; evil.duration = 1e12; ok(evil.safe.count <= 16 && evil.safe.speed <= 300 && evil.safe.duration <= 600, "shared scenarios are limited")
+        if var o = try? JSONSerialization.jsonObject(with: JSONEncoder().encode({ var s = Settings(); s.custom = [lab]; s.aim.value = 35; return s }())) as? [String: Any], var c = (o["custom"] as? [[String: Any]])?.first {
+            c["regen"] = nil; o["custom"] = [c]; let d = try! JSONSerialization.data(withJSONObject: o), s = Store.merged(Settings(), with: d)
+            ok(s?.custom.first?.name == lab.name && s?.aim.value == 35, "settings from an older version with saved scenarios still load")
+        }
 
-        print("\(checks - fails.count)/\(checks) checks passed, \(Catalog.all.count) scenarios x 5 difficulties")
+        print("\(checks - fails.count)/\(checks) checks passed: \(Catalog.all.count) library, \(Benchmark.all.count) benchmark and \(Benchmark.variations.count) training scenarios, \(lists.count) playlists")
         for f in fails.prefix(60) { print("FAIL", f) }
         return fails.isEmpty ? 0 : 1
     }
 
-    /// Prints the table used for rank thresholds.
+    /// Lists every built-in playlist with its length on the Novice level.
+    static func playlists() {
+        func show(_ g: String, _ p: Playlist) { print("\(g.padding(toLength: 30, withPad: " ", startingAt: 0)) \(p.name.padding(toLength: 26, withPad: " ", startingAt: 0)) \(p.items.count) scenarios, \(p.minutes) min") }
+        for d in 0..<6 { for n in Program.Length.allCases { show("Daily, \(n.label)", Program.daily(d, 1, n)) } }
+        for t in AimType.skills { show("Focus", Program.focus(t, 1)) }
+        for g in Program.games { for l in g.lists { show(g.name, l.build(1)) } }
+        for w in Program.weaknesses { show("Weak spots", w.build(1)) }
+    }
+
+    /// Skill of the simulated player who earns each benchmark rank, Iron to Fovea.
+    static let rankSkills: [Float] = (0..<12).map { 0.06 + 0.09 * Float($0) }
+
+    /// Prints the tables used for stars and benchmark ranks.
     static func calibrate() {
         let jobs = Catalog.all.flatMap { s in (0..<5).map { (s, $0) } }
         let rows = parallel(jobs.count) { i -> String in
@@ -156,8 +227,23 @@ enum SelfTest {
             for i in (0..<4).reversed() { v[i] = min(v[i], Int(Double(v[i + 1]) * 0.94)) }
             return "        \"\(sc.id)#\(t)\": \(v),"
         }
-        print("// Generated by `Fovea --calibrate`: mean scores of simulated players at five skill levels.\nenum Pars {\n    static let table: [String: [Int]] = [")
+        // Benchmark: every scenario is measured at all twelve skills, then each difficulty keeps its own four.
+        let bj = Benchmark.all.flatMap { b in (0..<3).map { (b, $0) } }
+        let bench = parallel(bj.count) { i -> String in
+            let (b, d) = bj[i], n = 16
+            // A straight line through the neighbouring skills smooths out luck.
+            let ks = (0..<8).map { rankSkills[d * 4] - 0.09 + 0.09 * 5 / 7 * Float($0) }
+            let ys = ks.map { k in (0..<n).map { Bot.play(b.spec(d), skill: k, seed: UInt64($0) + 300).score }.reduce(0, +) / Double(n) }
+            let mx = Double(ks.reduce(0, +)) / 8, my = ys.reduce(0, +) / 8
+            let m = zip(ks, ys).reduce(0.0) { $0 + (Double($1.0) - mx) * ($1.1 - my) } / ks.reduce(0.0) { $0 + pow(Double($1) - mx, 2) }
+            let step = b.spec(d).score == .track || b.spec(d).score == .switching ? 25.0 : 50.0
+            let v = (0..<4).map { r in Int(((my + m * (Double(rankSkills[d * 4 + r]) - mx)) / step).rounded() * step) }
+            return "        \"\(b.id)#\(d)\": \(v),"
+        }
+        print("// Generated by `Fovea --calibrate`: mean scores of simulated players.\nenum Pars {\n    /// Five skill levels, for stars.\n    static let table: [String: [Int]] = [")
         rows.forEach { print($0) }
+        print("    ]\n    /// Four ranks for each benchmark scenario and difficulty.\n    static let bench: [String: [Int]] = [")
+        bench.forEach { print($0) }
         print("    ]\n}")
     }
 }

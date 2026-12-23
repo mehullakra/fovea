@@ -39,32 +39,44 @@ enum E2E {
             }
             // A full routine step, played by the simulated player through the live engine.
             m.engine.autopilot(0.9)
-            main { m.start(Routine(id: "t", name: "Test", blurb: "", items: ["roundup", "juke"])) }; wait(3); let q = m.engine.probe()
+            main { m.settings.hud.autoNext = 0; m.start(Playlist(id: "t", name: "Test", blurb: "", sections: [PlaySection(title: "", items: [PlayItem(id: "roundup", tier: 1, runs: 1)])])) }; wait(3); let q = m.engine.probe()
             ok(q.kills > 2, "live engine: simulated player got \(q.kills) kills in 3 s")
-            main { m.toMenu(); ok(m.stage == .menu && m.routine == nil, "quit returns to the menu") }
+            main { m.toMenu(); ok(m.stage == .menu && m.session == nil, "quit returns to the menu") }
             // Every run must end on its own, and a routine must carry on to its next scenario.
             func ends(_ s: Double) -> Bool { let e = fv_now() + s; while fv_now() < e { var r = false; main { r = m.stage == .results }; if r { return true }; wait(0.02) }; return false }
             var short = Catalog.byId["gridlock"]!.spec(0); short.duration = 0.35
             var ended = 0; for _ in 0..<16 { main { m.play(short) }; if ends(1.5) { ended += 1 }; main { m.toMenu() } }
             ok(ended == 16, "\(ended) of 16 runs end when the timer does")
-            main { m.settings.custom = ["t1", "t2"].map { var c = short; c.id = $0; c.name = $0; return c }; m.start(Routine(id: "t", name: "Test", blurb: "", items: ["t1", "t2"])) }
-            ok(ends(1.5), "routine: first scenario ends"); main { m.next(); ok(m.stage == .playing && m.current?.id == "t2", "routine: moves to the second scenario") }
-            ok(ends(1.5), "routine: second scenario ends"); main { m.next(); ok(m.stage == .menu, "routine: returns to the menu after the last") }
+            main { m.settings.custom = ["t1", "t2", "t3"].map { var c = short; c.id = $0; c.name = $0; return c } }
+            let pl = Playlist(id: "my.e2e", name: "Test", blurb: "", sections: [PlaySection(title: "A", items: [PlayItem(id: "t1", tier: 0, runs: 2)]), PlaySection(title: "B", items: [PlayItem(id: "t2", tier: 0, runs: 1), PlayItem(id: "t3", tier: 0, runs: 1)])])
+            main { m.start(pl) }; ok(ends(1.5), "playlist: first run ends")
+            main { ok(m.autoLeft == nil, "playlist: waits when auto-continue is off"); m.next(); ok(m.stage == .playing && m.current?.id == "t1", "playlist: repeats a scenario for its second run") }
+            ok(ends(1.5), "playlist: second run ends"); main { m.next(); ok(m.current?.id == "t2", "playlist: then moves to the next scenario"); m.pause(); m.toMenu() }
+            main { ok(m.log.left(pl) == 2, "playlist: progress is kept after leaving"); ok(TrainingLog.load().left(pl) == 2, "playlist: progress is on disk"); m.start(pl); ok(m.current?.id == "t2", "playlist: continues where it was left") }
+            ok(ends(1.5), "playlist: continues to the results"); main { m.next(); m.pause(); m.skipItem(); ok(m.stage == .complete && m.log.finished.last?.id == "my.e2e", "playlist: skipping the last scenario completes it") }
+            main { m.toMenu(); m.log.reset(pl); m.settings.hud.autoNext = 1; m.start(pl) }; ok(ends(1.5), "auto-continue: run ends")
+            main { ok(m.autoLeft == 1, "auto-continue: counts down") }; wait(1.2); main { ok(m.stage == .playing, "auto-continue: starts the next run by itself") }
+            ok(ends(1.5), "auto-continue: next run ends"); main { m.stopAuto() }; wait(1.4); main { ok(m.stage == .results, "auto-continue: Hold stays on the results"); m.toMenu(); m.settings.hud.autoNext = 0 }
+            // A benchmark score changes the standing and announces the rank.
+            main {
+                for t in AimType.skills { var r = RunResult(scenario: Benchmark.of(t)[0].id, name: "x", type: t, tier: 0, duration: 60, score: Double(Rank.thresholds(Benchmark.of(t)[0].id, 0)![1]), accuracy: 1); r.fps = 1; m.finished(r) }
+                ok(m.standing.rank == 2 && m.rankUps.first?.what == "overall", "nine benchmark scores give an overall rank: \(Rank.names[m.standing.rank])"); ok(m.history.energyLine.last?.energy == m.standing.energy, "rank history matches"); m.toMenu()
+            }
             // Numbers typed into the setup screen are kept without pressing Return.
             func fields() -> [NSTextField] { func all(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? v.subviews.flatMap(all) }; return all(m.host!).sorted { $0.convert(NSPoint.zero, to: nil).x < $1.convert(NSPoint.zero, to: nil).x } }
             func type(_ i: Int, _ s: String) {
                 main { d.window.makeFirstResponder(fields()[i]) }; wait(0.15)
                 main { if let e = d.window.firstResponder as? NSTextView { e.selectAll(nil); e.insertText("", replacementRange: e.selectedRange()); for c in s { e.insertText(String(c), replacementRange: e.selectedRange()) } } }; wait(0.15)
             }
-            main { var s = Settings(); s.aim.dpi = 800; s.hud.countdown = 0; m.settings = s; m.page = .train }; wait(0.4)
+            main { var s = Settings(); s.aim.dpi = 800; s.hud.countdown = 0; m.settings = s; m.page = .home }; wait(0.4)
             main { ok(fields().count == 2, "setup shows \(fields().count) number fields") }
             type(1, "1600"); type(0, "27.5"); main { m.settings.seenSetup = true }; wait(0.8)
             let kept = Store.loadSettings().aim; ok(kept.value == 27.5 && kept.dpi == 1600, "typed sensitivity is saved on Start training: \(kept.value) cm at \(Int(kept.dpi)) DPI")
-            main { m.page = .settings }; wait(0.4); type(0, "33"); main { m.page = .train }; wait(0.8)
+            main { m.page = .settings }; wait(0.4); type(0, "33"); main { m.page = .home }; wait(0.8)
             ok(Store.loadSettings().aim.value == 33, "typed sensitivity is saved when leaving Settings")
             main { m.page = .settings }; wait(0.4); type(0, "")
             main { ok(m.settings.aim.value == 33, "an empty field keeps the last number"); m.settings.aim.convert(to: .valorant) }; wait(0.2)
-            main { let v = m.settings.aim.value; ok(fields().first.flatMap { Double($0.stringValue) }.map { abs($0 - v) < 0.0001 } ?? false, "switching game while typing shows the converted number"); m.page = .train }; wait(0.4)
+            main { let v = m.settings.aim.value; ok(fields().first.flatMap { Double($0.stringValue) }.map { abs($0 - v) < 0.0001 } ?? false, "switching game while typing shows the converted number"); m.page = .home }; wait(0.4)
             main { ok(abs(m.settings.aim.cm360 - 33) < 0.01, "and keeps the same turn distance") }
             // Changing every look option during play must not disturb the run.
             main { m.play(Catalog.byId["hydra"]!.spec(1)) }

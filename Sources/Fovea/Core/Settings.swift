@@ -212,6 +212,8 @@ struct HUDSettings: Codable, Hashable {
     var timer = true, score = true, accuracy = true, perf = true
     var scale: Float = 1
     var countdown: Int = 3
+    var pace = true          // live difference from your best run
+    var autoNext: Int = 5    // seconds before a playlist moves on by itself, 0 = never
 }
 
 struct Settings: Codable, Hashable {
@@ -246,7 +248,10 @@ enum Store {
             for (k, v) in y { x[k] = x[k].map { mix($0, v) } ?? v }
             return x
         }
-        guard let d = try? JSONSerialization.data(withJSONObject: mix(b, s)) else { return nil }
+        var m = mix(b, s)
+        // Saved scenarios sit in a list, so fill in anything a newer version added to them one by one.
+        if var o = m as? [String: Any], let c = o["custom"] as? [Any], let e = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(ScenarioSpec())) { o["custom"] = c.map { mix(e, $0) }; m = o }
+        guard let d = try? JSONSerialization.data(withJSONObject: m) else { return nil }
         return try? JSONDecoder().decode(T.self, from: d)
     }
     static func loadSettings() -> Settings {

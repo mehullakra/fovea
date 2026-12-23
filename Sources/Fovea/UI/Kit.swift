@@ -8,7 +8,8 @@ extension Color {
     init(_ c: RGB) { self.init(.sRGB, red: Double(c.r), green: Double(c.g), blue: Double(c.b)) }
     static let ink = Color(RGB(0x0E0F11)), panel = Color(RGB(0x16181B)), raised = Color(RGB(0x1F2226)), line = Color(RGB(0x2B2F35))
     static let text = Color(RGB(0xEDEAE3)), dim = Color(RGB(0x9A9DA3)), faint = Color(RGB(0x6B6F76)), accent = Color(RGB(0xFF5A36))
-    static func rank(_ i: Int) -> Color { Color(Ranks.colors[max(0, min(5, i))]) }
+    static func rank(_ i: Int) -> Color { Color(Rank.colors[max(0, min(Rank.top, i))]) }
+    static let star = Color(RGB(0xE9C25A)), good = Color(RGB(0x6FC3A7))
 }
 extension Font {
     static func ui(_ s: CGFloat, _ w: Font.Weight = .regular) -> Font { .system(size: S(s), weight: w) }
@@ -222,4 +223,76 @@ struct LineChart: View {
         }
     }
 }
-struct RankTag: View { let rank: Int?; var body: some View { if let r = rank { Text(Ranks.names[r]).font(.ui(11.5, .semibold)).foregroundStyle(Color.rank(r)) } } }
+extension AimType {
+    var color: Color {
+        switch self {
+        case .flick: return Color(RGB(0xFF7461)); case .dynamic: return Color(RGB(0xFFB95C)); case .linear: return Color(RGB(0xFF945A)); case .precision: return Color(RGB(0xF7D37A)); case .reaction: return Color(RGB(0xF2A0A0))
+        case .smooth: return Color(RGB(0x5FD6B4)); case .reactive: return Color(RGB(0x45C4DA)); case .control: return Color(RGB(0x9CDB80)); case .strafe: return Color(RGB(0x86B8C9))
+        case .speedSwitch: return Color(RGB(0xB692FF)); case .evasive: return Color(RGB(0xE78FE0)); case .stability: return Color(RGB(0x93A2FF))
+        }
+    }
+}
+extension AimGroup { var color: Color { switch self { case .clicking: return AimType.linear.color; case .tracking: return AimType.smooth.color; case .switching: return AimType.speedSwitch.color } } }
+
+/// A rank as an eye: the filled arcs count its step within a difficulty, and the iris gains detail with each difficulty.
+struct Badge: View {
+    let rank: Int
+    var size: CGFloat = 24
+    var body: some View {
+        Canvas { c, s in
+            let m = CGPoint(x: s.width / 2, y: s.height / 2), R = s.width / 2, col = Color.rank(rank), step = rank == 0 ? 0 : (rank - 1) % 4 + 1, tier = rank == 0 ? -1 : (rank - 1) / 4
+            for i in 0..<4 {
+                var p = Path(); let a = -90.0 + Double(i) * 90 + 9; p.addArc(center: m, radius: R * 0.88, startAngle: .degrees(a), endAngle: .degrees(a + 72), clockwise: false)
+                c.stroke(p, with: .color(i < step ? col : Color.line), style: StrokeStyle(lineWidth: R * 0.18, lineCap: .round))
+            }
+            func ring(_ r: CGFloat, _ w: CGFloat, _ o: Double) { c.stroke(Path(ellipseIn: CGRect(x: m.x - r, y: m.y - r, width: r * 2, height: r * 2)), with: .color(col.opacity(o)), lineWidth: w) }
+            if tier == 1 { ring(R * 0.52, R * 0.09, 0.75) }
+            if tier == 2 { for i in 0..<8 { let a = Double(i) * .pi / 4; var p = Path(); p.move(to: CGPoint(x: m.x + cos(a) * R * 0.36, y: m.y + sin(a) * R * 0.36)); p.addLine(to: CGPoint(x: m.x + cos(a + 0.42) * R * 0.64, y: m.y + sin(a + 0.42) * R * 0.64)); c.stroke(p, with: .color(col.opacity(0.85)), style: StrokeStyle(lineWidth: R * 0.09, lineCap: .round)) } }
+            let d = R * (tier == 0 ? 0.36 : 0.26); let dot = Path(ellipseIn: CGRect(x: m.x - d, y: m.y - d, width: d * 2, height: d * 2))
+            if rank == 0 { c.stroke(dot, with: .color(.line), lineWidth: R * 0.09) } else { c.fill(dot, with: .color(col)) }
+        }.frame(width: S(size), height: S(size)).accessibilityLabel(Rank.names[rank])
+    }
+}
+struct StarRow: View {
+    let n: Int
+    var size: CGFloat = 9
+    var body: some View { HStack(spacing: S(1.5)) { ForEach(0..<5, id: \.self) { i in Image(systemName: i < n ? "star.fill" : "star").font(.ui(size)).foregroundStyle(i < n ? Color.star : Color.line) } }.accessibilityElement(children: .ignore).accessibilityLabel("\(n) of 5 stars") }
+}
+/// What a score earned: a rank for benchmark scenarios, stars for the rest.
+struct ScoreTag: View {
+    let id: String, tier: Int, score: Double?
+    var body: some View {
+        if let v = score {
+            if let th = Rank.thresholds(id, tier) { let k = th.filter { v >= Double($0) }.count, r = k == 0 ? 0 : tier * 4 + k; Text(k == 0 ? "Below \(Rank.names[tier * 4 + 1])" : Rank.names[r]).font(.ui(11.5, .semibold)).foregroundStyle(Color.rank(r)) }
+            else if let n = Stars.of(id, tier, v) { StarRow(n: n) }
+        }
+    }
+}
+struct Meter: View {
+    var v: Double, color: Color = .accent, height: CGFloat = 6
+    var body: some View { GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(Color.line); if v > 0 { Capsule().fill(color).frame(width: max(g.size.width * min(v, 1), S(height))) } } }.frame(height: S(height)) }
+}
+/// Twelve steps from Iron to Fovea, filled by energy.
+struct EnergyBar: View {
+    let energy: Int
+    var body: some View {
+        HStack(spacing: S(4)) { ForEach(1...Rank.top, id: \.self) { r in Meter(v: Double(energy - (r - 1) * 100) / 100, color: .rank(r), height: 8).help("\(Rank.names[r]), \(r * 100) energy") } }
+    }
+}
+struct TypeTag: View { let type: AimType; var full = false; var body: some View { HStack(spacing: S(6)) { Circle().fill(type.color).frame(width: S(7), height: S(7)); Text(full ? type.label : type.short).font(.ui(12)).foregroundStyle(Color.dim).lineLimit(1) } } }
+struct Bullets: View { let v: [String]; var body: some View { VStack(alignment: .leading, spacing: S(8)) { ForEach(v, id: \.self) { t in HStack(alignment: .firstTextBaseline, spacing: S(9)) { Circle().fill(Color.accent).frame(width: S(4), height: S(4)).alignmentGuide(.firstTextBaseline) { $0.height + S(3) }; Text(t).font(.ui(13.5)).foregroundStyle(Color.text.opacity(0.88)).fixedSize(horizontal: false, vertical: true) } } } } }
+struct SearchBox: View {
+    @Binding var text: String
+    var hint = "Search"
+    var body: some View {
+        HStack(spacing: S(8)) { Image(systemName: "magnifyingglass").font(.ui(12)).foregroundStyle(Color.faint); TextField(hint, text: $text).textFieldStyle(.plain).font(.ui(13.5)); if !text.isEmpty { Button { text = "" } label: { Image(systemName: "xmark.circle.fill").font(.ui(12)).foregroundStyle(Color.faint) }.buttonStyle(.plain).help("Clear") } }
+            .padding(.horizontal, S(12)).frame(height: S(34)).background(RoundedRectangle(cornerRadius: S(8)).fill(Color.raised))
+    }
+}
+/// Selectable row for side lists.
+struct SideRow<L: View>: View {
+    let on: Bool, action: () -> Void
+    @ViewBuilder let label: L
+    @Local private var over = false
+    var body: some View { Button(action: action) { label.padding(.horizontal, S(12)).padding(.vertical, S(9)).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: S(7)).fill(on ? Color.raised : (over ? Color.raised.opacity(0.5) : .clear))).contentShape(Rectangle()) }.buttonStyle(.plain).onHover { over = $0 }.accessibilityAddTraits(on ? .isSelected : []) }
+}

@@ -140,6 +140,7 @@ final class Sim {
     private var atHome = false
     private var lastPos = SIMD2<Float>(0, 0)
     private var usedCells = Set<Int>()
+    private var cluster = SIMD2<Float>(0, 0), clusterLeft = 0
 
     // stats
     private(set) var kills = 0, shots = 0, hits = 0, escaped = 0
@@ -164,12 +165,15 @@ final class Sim {
         }
         self.spec = s; self.shape = shape; solid = Solid.make(shape); rng = RNG(seed)
         let far = s.dist * (1 + s.distSpread) + 3
+        var over: Float = 0
         if s.body == .ball {
-            let low = s.dist * sinf(rad(max(-s.pitchLo, 0) + s.size + 6)) + 0.6
+            // A target that turns slowly drifts past its limits, so the floor and ceiling make room for that.
+            if s.motion == .strafe && s.accel > 0 { let v = s.speed * (1 + s.speedVar) * s.vertical; over = min(v * v / (2 * s.accel), 16) }
+            let low = s.dist * sinf(rad(max(-s.pitchLo, 0) + s.size + 6 + over)) + 0.6
             eyeHeight = max(s.move == .none ? 3 : 1.7, low)
         } else { eyeHeight = 1.64 }
         let halfW = max(far * sinf(rad(min(s.yaw, 90))) + 3, 9)
-        let top = max(far * sinf(rad(min(s.pitchHi + s.size, 89))) + 2, 5)
+        let top = max(far * sinf(rad(min(s.pitchHi + s.size + over, 89))) + 2, 5)
         let wide = s.yaw > 90 ? far : halfW
         roomMin = V3(-wide, -eyeHeight, -far); roomMax = V3(wide, top, s.yaw > 90 ? far : max(far * 0.7, 8))
         for i in 0..<(s.count) { pending.append(s.motion == .toss || s.motion == .fall ? Float(i) * 0.35 : 0) }
@@ -208,6 +212,24 @@ final class Sim {
             atHome.toggle()
             if atHome { return SIMD2(0, (lo + hi) / 2) }
         case .aim: return SIMD2(camYaw, camPitch)
+        case .cluster:
+            // A tight group, then another group somewhere else.
+            let r = spec.sepMax
+            if clusterLeft <= 0 {
+                let old = cluster
+                for _ in 0..<30 {
+                    cluster = SIMD2(rng.r(-ym + r, ym - r), ground ? 0 : rng.r(min(lo + r, hi), max(hi - r, lo)))
+                    if gap(cluster, old) > r * 2 { break }
+                }
+                clusterLeft = max(spec.count, 3)
+            }
+            clusterLeft -= 1
+            for _ in 0..<30 {
+                let a = rng.r(0, 2 * .pi), d = r * sqrtf(rng.u())
+                let c = SIMD2(clampf(cluster.x + cosf(a) * d, -ym, ym), ground ? 0 : clampf(cluster.y + sinf(a) * d, lo, hi))
+                if targets.allSatisfy({ gap(c, SIMD2($0.yaw, $0.pitch)) > spec.size * 1.2 }) { return c }
+            }
+            return cluster
         case .line, .random, .near: break
         }
         var best = any(), bestScore = -Float.infinity
@@ -674,6 +696,13 @@ final class Sim {
                     if targets[i].hp <= 0 { streak += 1; kill(i) }
                 }
             }
+            if spec.regen > 0 {
+                // An ignored target heals, and the damage it healed no longer counts.
+                let on = ok ? p?.0 : nil
+                for i in targets.indices where i != on && targets[i].hp < targets[i].hpMax {
+                    let h = min(spec.regen * dt, targets[i].hpMax - targets[i].hp); targets[i].hp += h; damage = max(0, damage - Double(h))
+                }
+            }
             mapClock += dt
             if mapClock > 0.05 { mapClock = 0; recordTrack() }
         }
@@ -691,6 +720,7 @@ final class Sim {
         case .click: return 100 * Double(kills) * accuracy
         case .track: return 100 * onTime
         case .switching: return 100 * damage + 25 * Double(kills)
+        case .sweep: return 100 * Double(kills)
         case .reaction: return reps == 0 ? 0 : points / Double(reps) * (shots == 0 ? 0 : max(accuracy, 0.01))
         }
     }

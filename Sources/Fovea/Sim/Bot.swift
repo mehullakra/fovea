@@ -78,7 +78,7 @@ final class Bot {
     private func track(_ dt: Float) {
         let lag = mix(0.19, 0.115)
         // Predictable paths can be anticipated; reactive ones cannot.
-        let acc = sim.spec.type == .smooth ? (velocity(lag) - velocity(lag + 0.05)) / 0.05 * mix(0.5, 0.95) : SIMD2()
+        let acc = sim.spec.type == .smooth || sim.spec.type == .control ? (velocity(lag) - velocity(lag + 0.05)) / 0.05 * mix(0.5, 0.95) * (sim.spec.type == .control ? 0.6 : 1) : SIMD2()
         let v = velocity(lag) + acc * lag
         let speed = simd_length(v) + simd_length(selfTurn) * 0.5
         // Attention wanders slowly around the target, more so at speed.

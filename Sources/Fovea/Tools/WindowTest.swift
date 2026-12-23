@@ -26,6 +26,14 @@ enum WindowTest {
             func stays(_ s: String) { wait(1.0); let f = full(); ok(f, s); if !f { _ = until(4, full); wait(0.8) } }
 
             ok(until(6, full), "opens in full screen"); wait(1)
+            func on(_ s: NSScreen?) -> Bool { main { d.window.screen == s } }
+            ok(on(main { d.chosenScreen() }), "opens on the chosen display: \(main { d.window.screen?.localizedName ?? "none" })")
+            if let other = main({ NSScreen.screens.first { $0 != d.chosenScreen() } }) {
+                main { m.settings.video.display = other.localizedName }
+                ok(until(7) { on(other) && full() }, "changing the display moves full screen to \(other.localizedName)"); wait(1.2)
+                main { m.settings.video.display = "auto" }
+                ok(until(7) { on(AppDelegate.fastest()) && full() }, "and back to the fastest display"); wait(1.2)
+            }
             main { m.settings.seenSetup = true; m.settings.hud.countdown = 0; m.playSelected() }; wait(0.4)
             esc(); ok(main { m.stage } == .paused, "Esc pauses"); stays("still full screen after a tap of Esc")
             esc(); ok(main { m.stage } == .playing, "Esc resumes"); wait(0.3)
@@ -36,7 +44,7 @@ enum WindowTest {
             ok(main { m.isFull }, "menus know they are in full screen")
             // Something outside Fovea takes the window out of full screen: it goes back by itself.
             main { d.window.switchFullScreen() }
-            ok(until(4) { !full() }, "forced out of full screen"); ok(until(6, full), "returns to full screen on its own"); wait(1)
+            ok(until(4) { !full() }, "forced out of full screen"); ok(until(6, full), "returns to full screen on its own"); wait(1); ok(on(main { d.chosenScreen() }), "on the same display")
             // Changing the setting switches at once, sticks, and is saved.
             main { m.settings.video.fullscreen = false }
             ok(until(4) { !full() }, "the setting switches to a window"); wait(1.5); ok(!full(), "stays a window")

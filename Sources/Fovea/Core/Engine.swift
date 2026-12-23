@@ -4,6 +4,8 @@ import QuartzCore
 import simd
 import CCore
 
+/// What the HUD shows beyond the run itself: a line under the countdown, and the best run's score at each second.
+struct RunInfo { var note = "", pace: [Float] = [] }
 struct PerfSnapshot { var fps = 0.0, low = 0.0, gpuMs = 0.0, inputMs = 0.0, presentMs = 0.0 }
 
 /// Owns the render thread. One loop does everything in latency order:
@@ -25,7 +27,7 @@ final class Engine {
     // Render-thread state
     private var mode: Mode = .idle
     private var cfg = Settings()
-    private var sim: Sim?, spec: ScenarioSpec?
+    private var sim: Sim?, spec: ScenarioSpec?, info = RunInfo()
     private var goAt = 0.0, lastCount = 0, resumeAt = 0.0
     private var scene = SceneData()
     private var events = [fv_event](repeating: fv_event(), count: 4096)
@@ -79,9 +81,9 @@ final class Engine {
     func display(refresh r: Double, scale: Float) {
         post { [self] in refresh = 1 / max(r, 30); pixelScale = scale; gpu.wait(); gpu.signal(); renderer.setScale(scale) }
     }
-    func play(_ s: ScenarioSpec, seed: UInt64 = UInt64.random(in: 0..<UInt64.max)) {
+    func play(_ s: ScenarioSpec, seed: UInt64 = UInt64.random(in: 0..<UInt64.max), info: RunInfo = RunInfo()) {
         post { [self] in
-            spec = s; sim = Sim(s, seed: seed, shape: cfg.target.shape); sim!.autoFire = cfg.aim.autoFire
+            spec = s; self.info = info; sim = Sim(s, seed: seed, shape: cfg.target.shape); sim!.autoFire = cfg.aim.autoFire
             let now = fv_now()
             sim!.rebase(to: now); goAt = now + Double(cfg.hud.countdown); lastCount = 0; resumeAt = 0
             parts.removeAll(); fv_input_clear(); mode = .play
@@ -420,15 +422,20 @@ final class Engine {
         if now - hudAt > 0.05 || !s.running {
             hudAt = now; hudText.removeAll(keepingCapacity: true)
             let top = 14 * k, ph = 46 * k
-            var items: [(String, String)] = []
+            var items: [(String, String)] = [], ahead: Int?
             if cfg.hud.accuracy { items.append(s.spec.score == .track ? ("ON TARGET", "\(Int((s.accuracy * 100).rounded()))%") : ("ACCURACY", "\(Int((s.accuracy * 100).rounded()))%")) }
             if cfg.hud.timer { let l = max(0, Int(ceil(s.spec.duration - s.elapsed))); items.append(("TIME", String(format: "%d:%02d", l / 60, l % 60))) }
             if cfg.hud.score { items.append(("SCORE", "\(Int(s.score.rounded()))")) }
+            if cfg.hud.pace, !info.pace.isEmpty, s.spec.score != .reaction, s.running {
+                // The best run's score at this moment, between its per-second marks.
+                let v = info.pace, e = Float(s.elapsed), i = min(Int(e), v.count), a = i > 0 ? v[i - 1] : 0, b = i < v.count ? v[i] : a
+                let d = Int((Float(s.score) - (a + (b - a) * (e - Float(i)))).rounded()); items.append(("VS BEST", (d > 0 ? "+" : "") + "\(d)")); ahead = d
+            }
             let cw = 118 * k, tw = cw * Float(items.count)
             if !items.isEmpty { hudText.append(HudQuad(rect: SIMD4(cx, top + ph / 2, tw / 2, ph / 2), color: panel, k: SIMD4(4, 9 * k, 0, 0))) }
             for (i, it) in items.enumerated() {
                 let x = cx - tw / 2 + cw * (Float(i) + 0.5)
-                A.draw(it.0, x, top + 5 * k, .small, dim, align: 0.5, into: &hudText); A.draw(it.1, x, top + 18 * k, .medium, white, align: 0.5, into: &hudText)
+                A.draw(it.0, x, top + 5 * k, .small, dim, align: 0.5, into: &hudText); A.draw(it.1, x, top + 18 * k, .medium, it.0 == "VS BEST" && ahead != 0 ? (ahead! > 0 ? SIMD4(0.25, 0.9, 0.5, 1) : SIMD4(1, 0.45, 0.25, 1)) : white, align: 0.5, into: &hudText)
             }
             if s.spec.move != .none {
                 let ok = s.strafeOK, m = s.spec.move == .moving ? (ok ? "MOVING" : "KEEP MOVING") : (s.targets.isEmpty ? "RUN TO CALL A TARGET" : (ok ? "STEADY" : "STOP TO SHOOT"))
@@ -445,11 +452,13 @@ final class Engine {
             if !s.running || resumeAt > now {
                 let l = s.running ? resumeAt - now : goAt - now
                 if l > 0 { A.draw("\(Int(ceil(l)))", cx, cy - 190 * k, .huge, white, align: 0.5, into: &hudText) }
-                let hint = s.spec.lockView ? "Click as it crosses. Your view is locked." : (s.spec.spawn == .aim ? "Click when the target appears." : (s.spec.move != .none ? "W A S D to move" : (s.spec.fire == .beam && !cfg.aim.autoFire ? "Hold click to fire" : "")))
-                let tw = max(A.width(s.spec.name, .large), A.width(hint, .medium)) / 2 + 26 * k, th = (hint.isEmpty ? 56 : 88) * k
+                let hint = s.spec.lockView ? "Click as it crosses. Your view is locked." : (s.spec.spawn == .aim ? "Click when the target appears." : (s.spec.move != .none ? (s.spec.fire == .beam && !cfg.aim.autoFire ? "W A S D to move, hold click to fire" : "W A S D to move") : (s.spec.fire == .beam && !cfg.aim.autoFire ? "Hold click to fire" : "")))
+                let note = s.running ? "" : info.note
+                let tw = max(A.width(s.spec.name, .large), A.width(hint, .medium), A.width(note, .small)) / 2 + 26 * k, th = (56 + (hint.isEmpty ? 0 : 32) + (note.isEmpty ? 0 : 26)) * k
                 hudText.append(HudQuad(rect: SIMD4(cx, cy + 64 * k + th / 2, tw, th / 2), color: panel, k: SIMD4(4, 10 * k, 0, 0)))
                 A.draw(s.spec.name, cx, cy + 70 * k, .large, white, align: 0.5, into: &hudText)
                 if !hint.isEmpty { A.draw(hint, cx, cy + 114 * k, .medium, dim, align: 0.5, into: &hudText) }
+                if !note.isEmpty { A.draw(note, cx, cy + (hint.isEmpty ? 114 : 146) * k, .small, SIMD4(0.93, 0.92, 0.88, 0.8), align: 0.5, into: &hudText) }
             }
         }
         scene.hud.append(contentsOf: hudText)

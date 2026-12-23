@@ -6,38 +6,49 @@ struct ResultsView: View {
     @EnvironmentObject var m: AppModel
     var body: some View {
         if let r = m.result {
-            let rank = Ranks.rank(r.scenario, r.tier, r.score), pb = r.score > (m.previousBest ?? 0)
+            let pb = r.score > (m.previousBest ?? 0), th = Rank.thresholds(r.scenario, r.tier), got = th.map { t in t.filter { r.score >= Double($0) }.count } ?? 0, stars = Stars.of(r.scenario, r.tier, r.score)
             VStack(alignment: .leading, spacing: S(26)) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: S(6)) {
-                        Text("\(r.name), \(Tier.names[r.tier])").font(.ui(16)).foregroundStyle(Color.dim)
+                        Text("\(r.name), \(tierName(r.scenario, r.tier))").font(.ui(16)).foregroundStyle(Color.dim)
                         HStack(alignment: .firstTextBaseline, spacing: S(18)) {
                             Text(fmt(r.score)).font(.system(size: S(76), weight: .bold).width(.expanded))
-                            if let rank { Text(Ranks.names[rank]).font(.title(26)).foregroundStyle(Color.rank(rank)) }
+                            if th != nil { let k = got == 0 ? 0 : r.tier * 4 + got; Text(k == 0 ? "Below \(Rank.names[r.tier * 4 + 1])" : Rank.names[k]).font(.title(26)).foregroundStyle(Color.rank(k)) } else if let stars { StarRow(n: stars, size: 20) }
                         }
                         Text(headline(r, pb)).font(.ui(15)).foregroundStyle(pb ? Color.accent : Color.dim)
                     }
                     Spacer()
-                    if let q = m.routine { VStack(alignment: .trailing, spacing: S(8)) { Text(q.name).font(.ui(14, .semibold)); HStack(spacing: S(4)) { ForEach(q.items.indices, id: \.self) { i in Capsule().fill(i <= m.routineIndex ? Color.accent : Color.line).frame(width: S(22), height: S(4)) } } } }
+                    if let q = m.session { sessionBox(q) }
                 }
+                ForEach(m.rankUps, id: \.what) { u in HStack(spacing: S(16)) { Badge(rank: u.rank, size: 44); VStack(alignment: .leading, spacing: S(2)) { Text("Rank up: \(Rank.names[u.rank])").font(.title(20)).foregroundStyle(Color.rank(u.rank)); Text(u.what == "overall" ? "Your overall rank, at \(m.standing.energy) energy" : "On \(u.what)").font(.ui(13.5)).foregroundStyle(Color.dim) } }.panel(16) }
                 HStack(alignment: .top, spacing: S(36)) { ForEach(stats(r), id: \.0) { s in VStack(alignment: .leading, spacing: S(3)) { Text(s.1).font(.num(22)); Text(s.0).font(.ui(12.5)).foregroundStyle(Color.faint) } } }
                 HStack(alignment: .top, spacing: S(20)) {
                     VStack(alignment: .leading, spacing: S(10)) { Text(r.times.isEmpty ? "Pace through the run" : "Reaction time, target by target").font(.ui(14, .semibold)); LineChart(v: r.times.isEmpty ? pace(r) : r.times.map(Double.init), area: r.times.isEmpty, zero: r.times.isEmpty).frame(maxHeight: .infinity); Text(r.times.isEmpty ? "Points earned each second, smoothed" : "Lower is faster").font(.ui(12)).foregroundStyle(Color.faint) }.panel().frame(maxWidth: .infinity)
                     if r.scenario != "greenlight" { VStack(alignment: .leading, spacing: S(10)) { Text(isTrack(r) ? "Where your crosshair sat" : "Where your shots landed").font(.ui(14, .semibold)); AimMap(r: r).frame(maxWidth: .infinity, maxHeight: .infinity); Text(caption(r)).font(.ui(12)).foregroundStyle(Color.faint) }.panel().frame(width: S(420)) }
                     VStack(alignment: .leading, spacing: S(14)) {
                         Text("What to work on").font(.ui(14, .semibold)); ForEach(advice(r), id: \.self) { Text($0).font(.ui(13.5)).foregroundStyle(Color.text.opacity(0.88)).fixedSize(horizontal: false, vertical: true) }
-                        Spacer(); if let th = Ranks.thresholds(r.scenario, r.tier) { Ladder(th: th, best: max(m.previousBest ?? 0, r.score)) }
+                        Spacer(minLength: 0); Ladder(id: r.scenario, tier: r.tier, best: max(m.previousBest ?? 0, r.score))
                     }.panel().frame(width: S(310))
                 }.frame(maxHeight: S(430))
                 HStack(spacing: S(12)) {
-                    if m.routine != nil { Button(m.routineIndex + 1 < (m.routine?.items.count ?? 0) ? "Next scenario" : "Finish routine") { m.next() }.buttonStyle(Press(kind: .primary, big: true)); Button("Play again") { m.again() }.buttonStyle(Press(big: true)) }
-                    else { Button("Play again") { m.again() }.buttonStyle(Press(kind: .primary, big: true)) }
-                    if !r.custom, r.tier < 4, (rank ?? 0) >= 4 { Button("Try \(Tier.names[r.tier + 1])") { m.settings.tier = r.tier + 1; if let s = m.spec(r.scenario) { m.play(s) } }.buttonStyle(Press(big: true)) }
-                    Button("Back to menu") { m.toMenu() }.buttonStyle(Press(kind: .quiet, big: true)); Spacer()
+                    if m.session != nil {
+                        Button(m.autoLeft.map { "Continue in \($0)" } ?? "Continue") { m.next() }.buttonStyle(Press(kind: .primary, big: true)).monospacedDigit()
+                        if m.autoLeft != nil { Button("Hold") { m.stopAuto() }.buttonStyle(Press(big: true)) }
+                        Button("Play again") { m.again() }.buttonStyle(Press(big: true))
+                    } else { Button("Play again") { m.again() }.buttonStyle(Press(kind: .primary, big: true)) }
+                    if m.session == nil, let n = Catalog.byId[r.scenario]?.tiers, r.tier + 1 < n.count, got >= 4 || (stars ?? 0) >= 4 { Button("Try \(n[r.tier + 1])") { if Benchmark.isBenchmark(r.scenario) { m.benchTier = r.tier + 1 } else if n.count == 5 { m.settings.tier = r.tier + 1 }; m.playOne(r.scenario, r.tier + 1) }.buttonStyle(Press(big: true)) }
+                    Button(m.session == nil ? "Back to menu" : "Leave playlist") { m.toMenu() }.buttonStyle(Press(kind: .quiet, big: true)); Spacer()
                     Text(String(format: "%.0f fps, %.1f ms input to frame", r.fps, r.latency)).font(.num(12.5, .regular)).foregroundStyle(Color.faint)
                 }
-                Text("Return continues, R replays, Esc goes back").font(.ui(12.5)).foregroundStyle(Color.faint)
+                Text(m.session == nil ? "Return and R replay, Esc goes back" : "Return continues, H holds this page, R replays, Esc leaves").font(.ui(12.5)).foregroundStyle(Color.faint)
             }.padding(S(48)).frame(maxWidth: S(1500), maxHeight: .infinity).frame(maxWidth: .infinity)
+        }
+    }
+    private func sessionBox(_ q: Session) -> some View {
+        let d = m.log.done(q.list), total = q.list.runs, n = zip(d, q.list.items).reduce(0) { $0 + min($1.0, $1.1.runs) }, up = m.log.next(q.list, from: q.index)
+        return VStack(alignment: .trailing, spacing: S(8)) {
+            Text(q.list.name).font(.ui(15, .semibold)); Meter(v: Double(n) / Double(max(total, 1))).frame(width: S(260)); Text("\(n) of \(total) runs").font(.num(12.5, .regular)).foregroundStyle(Color.dim)
+            if let u = up { let i = q.list.items[u]; Text("Next: \(m.name(i.id)), run \(d[u] + 1) of \(i.runs)").font(.ui(13.5, .medium)) } else { Text("That was the last one").font(.ui(13.5, .medium)) }
         }
     }
     private func caption(_ r: RunResult) -> String {
@@ -50,7 +61,7 @@ struct ResultsView: View {
         return pb ? "New best, up \(fmt(r.score - p)) from \(fmt(p))" : "\(fmt(p - r.score)) short of your best, \(fmt(p))"
     }
     private func stats(_ r: RunResult) -> [(String, String)] {
-        var s: [(String, String)] = [(isTrack(r) && r.kills == 0 ? "On target" : "Accuracy", String(format: "%.1f%%", r.accuracy * 100))]
+        var s: [(String, String)] = r.scenario.hasSuffix("~sweep") ? [] : [(isTrack(r) && r.kills == 0 ? "On target" : "Accuracy", String(format: "%.1f%%", r.accuracy * 100))]
         if r.kills > 0 { s.append(("Kills", "\(r.kills)")) }
         if r.shots > 0 { s.append(("Shots", "\(r.shots)")) }
         if r.reaction > 0 { s.append(("Average reaction", "\(Int(r.reaction)) ms")); s.append(("Fastest", "\(Int(r.bestReaction)) ms")) } else if r.avgTTK > 0 { s.append(("Per kill", "\(Int(r.avgTTK * 1000)) ms")) }
@@ -77,7 +88,7 @@ struct ResultsView: View {
             let a = p.prefix(p.count / 3).reduce(0, +), c = p.suffix(p.count / 3).reduce(0, +)
             if a > 0 && c < a * 0.85 { o.append("Your pace fell by \(Int((1 - c / a) * 100))% in the last third. Loosen your grip and keep breathing.") }
         }
-        if let s = Catalog.byId[r.scenario] { o.append(s.tip) }
+        if let s = Catalog.byId[r.scenario] { o.append(s.tip); if o.count < 3 { o += s.type.how.prefix(3 - o.count) } }
         return Array(o.prefix(3))
     }
 }
@@ -99,31 +110,6 @@ struct AimMap: View {
     }
 }
 
-// MARK: routines
-struct RoutinesPage: View {
-    @EnvironmentObject var m: AppModel
-    var body: some View {
-        let favs = m.settings.favorites.filter { Catalog.byId[$0] != nil }
-        let all = Routine.all + (favs.isEmpty ? [] : [Routine(id: "fav", name: "Your favourites", blurb: "Everything you starred, in the order you added it.", items: favs)])
-        ScrollView { VStack(alignment: .leading, spacing: S(20)) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: S(4)) { Text("Routines").font(.title(24)); Text("Scenarios played back to back, about a minute each.").font(.ui(14)).foregroundStyle(Color.dim) }
-                Spacer(); Seg(items: Tier.names.enumerated().map { ($0.offset, $0.element) }, sel: $m.settings.tier).frame(width: S(380))
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: S(430)), spacing: S(16), alignment: .top)], alignment: .leading, spacing: S(16)) {
-                ForEach(all) { r in
-                    VStack(alignment: .leading, spacing: S(14)) {
-                        HStack(alignment: .top) { VStack(alignment: .leading, spacing: S(4)) { Text(r.name).font(.ui(18, .semibold)); Text(r.blurb).font(.ui(13)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true) }; Spacer(); Button("Start, \(r.items.count) min") { m.start(r) }.buttonStyle(Press(kind: .primary)) }
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: S(8)), count: 5), spacing: S(8)) {
-                            ForEach(Array(r.items.enumerated()), id: \.offset) { _, i in VStack(spacing: S(2)) { TraceView(spec: Catalog.byId[i]!.spec(m.settings.tier), color: Color(RGB(0xB9BCC2))).frame(height: S(38)); Text(Catalog.byId[i]!.name).font(.ui(10.5)).foregroundStyle(Color.faint).lineLimit(1) } }
-                        }
-                    }.panel()
-                }
-            }
-        }.padding(S(32)) }
-    }
-}
-
 // MARK: lab
 struct LabPage: View {
     @EnvironmentObject var m: AppModel
@@ -138,7 +124,7 @@ struct LabPage: View {
                 TraceView(spec: s).frame(height: S(260)).frame(maxWidth: .infinity).background(RoundedRectangle(cornerRadius: S(10)).fill(Color.panel))
                 HStack { TextField("Name", text: $s.name).textFieldStyle(.plain).font(.title(20)).frame(maxWidth: S(360)); Spacer(); Facts(spec: s) }
                 HStack(spacing: S(12)) {
-                    Button("Play") { m.routine = nil; m.play(s) }.buttonStyle(Press(kind: .primary, big: true))
+                    Button("Play") { m.session = nil; m.play(s) }.buttonStyle(Press(kind: .primary, big: true))
                     Button(m.settings.custom.contains { $0.id == s.id } ? "Save changes" : "Save scenario") { if let i = m.settings.custom.firstIndex(where: { $0.id == s.id }) { m.settings.custom[i] = s } else { m.settings.custom.append(s) } }.buttonStyle(Press(big: true))
                 }
                 if !m.settings.custom.isEmpty {
@@ -146,7 +132,7 @@ struct LabPage: View {
                     ForEach(m.settings.custom) { c in HStack(spacing: S(14)) {
                         TraceView(spec: c, color: Color(RGB(0xB9BCC2))).frame(width: S(90), height: S(44))
                         VStack(alignment: .leading, spacing: S(2)) { Text(c.name).font(.ui(14, .semibold)); Text("\(c.type.label), \(Tier.names[c.tier])" + (m.history.best(c.id, c.tier).map { ", best \(fmt($0))" } ?? "")).font(.ui(12)).foregroundStyle(Color.faint) }
-                        Spacer(); Button("Edit") { type = c.type; s = c }.buttonStyle(Press()); Button("Delete") { m.settings.custom.removeAll { $0.id == c.id } }.buttonStyle(Press()); Button("Play") { m.routine = nil; m.play(c) }.buttonStyle(Press(kind: .primary))
+                        Spacer(); Button("Edit") { type = c.type; s = c }.buttonStyle(Press()); Button("Delete") { m.settings.custom.removeAll { $0.id == c.id } }.buttonStyle(Press()); Button("Play") { m.session = nil; m.play(c) }.buttonStyle(Press(kind: .primary))
                     }.panel(12) }
                 }
             }.padding(.vertical, S(32)) }.frame(maxWidth: .infinity)
@@ -181,43 +167,35 @@ struct LabPage: View {
 struct ProgressPage: View {
     @EnvironmentObject var m: AppModel
     @Local private var pick: RunResult?
-    private func level(_ t: AimType) -> (Double, Int)? {
-        let v = Catalog.of(t).flatMap { s in (0..<5).compactMap { k in m.history.best(s.id, k).flatMap { Ranks.progress(s.id, k, $0) } } }
-        return v.isEmpty ? nil : (v.reduce(0, +) / Double(v.count), v.count)
-    }
     var body: some View {
         let runs = m.history.runs
         if runs.isEmpty {
-            VStack(spacing: S(12)) { Text("No runs yet").font(.title(22)); Text("Play the full assessment to see which aim types need work.").font(.ui(14)).foregroundStyle(Color.dim); Button("Start full assessment") { m.start(Routine.all.first { $0.id == "bench" }!) }.buttonStyle(Press(kind: .primary, big: true)).padding(.top, S(8)) }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: S(12)) { Text("No runs yet").font(.title(22)); Text("Play one scenario for each skill to see where you stand.").font(.ui(14)).foregroundStyle(Color.dim); Button("Find my rank") { m.start(Program.placement()) }.buttonStyle(Press(kind: .primary, big: true)).padding(.top, S(8)) }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            let line = m.history.energyLine
             ScrollView { HStack(alignment: .top, spacing: S(24)) {
                 VStack(alignment: .leading, spacing: S(24)) {
                     Text("Progress").font(.title(24))
-                    HStack(spacing: S(40)) { stat("Runs", "\(runs.count)"); stat("Time trained", time(runs.reduce(0) { $0 + $1.duration })); stat("Days", "\(Set(runs.map { Calendar.current.startOfDay(for: $0.date) }).count)"); stat("Scenarios tried", "\(Set(runs.filter { !$0.custom }.map(\.scenario)).count) of \(Catalog.all.count)") }
-                    VStack(alignment: .leading, spacing: S(14)) {
-                        Text("Average rank by aim type").font(.ui(15, .semibold))
-                        ForEach(AimType.allCases) { t in
-                            let l = level(t)
-                            HStack(spacing: S(14)) {
-                                Text(t.label).font(.ui(13.5)).frame(width: S(150), alignment: .leading)
-                                GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(Color.raised); if let l { Capsule().fill(Color.rank(Int(l.0))).frame(width: max(g.size.width * l.0 / 5, S(8))) } } }.frame(height: S(8))
-                                Text(l.map { Ranks.names[Int($0.0)] } ?? "Not played").font(.ui(12.5, .medium)).foregroundStyle(l.map { Color.rank(Int($0.0)) } ?? .faint).frame(width: S(80), alignment: .trailing)
-                            }
-                        }
-                        Text("Ranks are estimates based on simulated players, not on other people's scores.").font(.ui(12)).foregroundStyle(Color.faint)
-                    }.panel()
+                    HStack(spacing: S(40)) { stat("Runs", "\(runs.count)"); stat("Time trained", time(runs.reduce(0) { $0 + $1.duration })); stat("Days", "\(Set(runs.map { TrainingLog.day($0.date) }).count)"); stat("Personal bests", "\(m.history.records.count)"); stat("Sessions finished", "\(m.log.finished.count)") }
+                    VStack(alignment: .leading, spacing: S(12)) {
+                        HStack { Text("Rank history").font(.ui(17, .semibold)); Spacer(); if let l = line.last { Badge(rank: l.rank, size: 18); Text("\(l.energy) energy").font(.num(13, .medium)) } }
+                        if line.count > 1 { LineChart(v: line.map { Double($0.energy) }, guides: (1...Rank.top).map { (Double($0 * 100), Color.rank($0)) }, area: false, zero: false).frame(height: S(190)) }
+                        else { Text(line.isEmpty ? "Your overall energy shows here once all nine skills have a score." : "Beat a benchmark score to add to this graph.").font(.ui(13)).foregroundStyle(Color.faint) }
+                    }.panel(24)
+                    Balance().fixedSize(horizontal: false, vertical: true).panel(24)
                     if let p = pick ?? runs.last {
-                        let h = m.history.runs(p.scenario, p.tier)
+                        let h = m.history.runs(p.scenario, p.tier), th = Rank.thresholds(p.scenario, p.tier), st = Stars.thresholds(p.scenario, p.tier)
                         VStack(alignment: .leading, spacing: S(10)) {
-                            HStack { Text("\(p.name), \(Tier.names[p.tier])").font(.ui(15, .semibold)); Spacer(); Text("\(h.count) \(h.count == 1 ? "run" : "runs"), best \(fmt(h.map(\.score).max() ?? 0))").font(.num(12.5, .regular)).foregroundStyle(Color.dim) }
-                            if h.count > 1 { LineChart(v: h.map(\.score), guides: (Ranks.thresholds(p.scenario, p.tier) ?? []).enumerated().map { (Double($0.element), Color.rank($0.offset + 1)) }, area: false, zero: false).frame(height: S(200)) } else { Text("Play this again to start a graph.").font(.ui(13)).foregroundStyle(Color.faint).frame(height: S(60)) }
-                        }.panel()
+                            HStack { Text("\(p.name), \(tierName(p.scenario, p.tier))").font(.ui(17, .semibold)); Spacer(); Text("\(h.count) \(h.count == 1 ? "run" : "runs"), best \(fmt(h.map(\.score).max() ?? 0))").font(.num(12.5, .regular)).foregroundStyle(Color.dim) }
+                            if h.count > 1 { LineChart(v: h.map(\.score), guides: th?.enumerated().map { (Double($0.element), Color.rank(p.tier * 4 + $0.offset + 1)) } ?? (st ?? []).map { (Double($0), Color.star) }, area: false, zero: false).frame(height: S(190)) } else { Text("Play this again to start a graph.").font(.ui(13)).foregroundStyle(Color.faint).frame(height: S(40)) }
+                        }.panel(24)
                     }
+                    Text("Ranks and stars are estimates from simulated players, not from other people's scores.").font(.ui(12)).foregroundStyle(Color.faint)
                 }.frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: S(4)) {
-                    Text("Recent runs").font(.ui(15, .semibold)).padding(.bottom, S(8))
+                    Text("Recent runs").font(.ui(17, .semibold)).padding(.bottom, S(8))
                     ForEach(runs.suffix(40).reversed()) { r in
-                        Button { pick = r } label: { HStack { VStack(alignment: .leading, spacing: S(2)) { Text(r.name).font(.ui(13.5, .medium)); Text("\(Tier.names[r.tier]), \(r.date.formatted(.relative(presentation: .named)))").font(.ui(11.5)).foregroundStyle(Color.faint) }; Spacer(); VStack(alignment: .trailing, spacing: S(2)) { Text(fmt(r.score)).font(.num(13.5)); RankTag(rank: Ranks.rank(r.scenario, r.tier, r.score)) } }.padding(.vertical, S(7)).padding(.horizontal, S(10)).background(RoundedRectangle(cornerRadius: S(7)).fill(pick?.id == r.id ? Color.raised : .clear)).contentShape(Rectangle()) }.buttonStyle(.plain)
+                        SideRow(on: pick?.id == r.id) { pick = r } label: { HStack { VStack(alignment: .leading, spacing: S(2)) { Text(r.name).font(.ui(13.5, .medium)); Text("\(tierName(r.scenario, r.tier)), \(r.date.formatted(.relative(presentation: .named)))").font(.ui(11.5)).foregroundStyle(Color.faint) }; Spacer(); VStack(alignment: .trailing, spacing: S(2)) { Text(fmt(r.score)).font(.num(13.5)); ScoreTag(id: r.scenario, tier: r.tier, score: r.score) } } }
                     }
                 }.panel(16).frame(width: S(360))
             }.padding(S(32)) }
@@ -357,7 +335,7 @@ struct SettingsPage: View {
                     Text("Fovea stays in this mode until you change it here or press Control Command F. In a window, macOS adds about 10 ms of delay.").font(.ui(11.5)).foregroundStyle(Color.faint).fixedSize(horizontal: false, vertical: true)
                     Flip(label: "Slow down when hot", on: $m.settings.video.thermalGuard, note: "Limits frames only when macOS reports serious heat.")
                 }.panel()
-                Group2(title: "During a run") { Flip(label: "Timer", on: $m.settings.hud.timer); Flip(label: "Score", on: $m.settings.hud.score); Flip(label: "Accuracy", on: $m.settings.hud.accuracy); Flip(label: "Frame rate and input delay", on: $m.settings.hud.perf); Slide(label: "Text size", v: $m.settings.hud.scale.d, range: 0.7...2) { "\(Int($0 * 100))%" }; Slide(label: "Countdown", v: $m.settings.hud.countdown.d, range: 0...5, step: 1) { $0 == 0 ? "None" : "\(Int($0)) s" } }.panel()
+                Group2(title: "During a run") { Flip(label: "Timer", on: $m.settings.hud.timer); Flip(label: "Score", on: $m.settings.hud.score); Flip(label: "Accuracy", on: $m.settings.hud.accuracy); Flip(label: "Ahead or behind your best run", on: $m.settings.hud.pace); Flip(label: "Frame rate and input delay", on: $m.settings.hud.perf); Slide(label: "Text size", v: $m.settings.hud.scale.d, range: 0.7...2) { "\(Int($0 * 100))%" }; Slide(label: "Countdown", v: $m.settings.hud.countdown.d, range: 0...5, step: 1) { $0 == 0 ? "None" : "\(Int($0)) s" }; Slide(label: "Playlists continue after", v: $m.settings.hud.autoNext.d, range: 0...15, step: 1) { $0 == 0 ? "When you press Return" : "\(Int($0)) s" } }.panel()
             }
             VStack(spacing: S(20)) {
                 Group2(title: "Sound") {

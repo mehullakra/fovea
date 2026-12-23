@@ -23,12 +23,16 @@ final class GameWindow: NSWindow {
     override func keyDown(with e: NSEvent) { if e.keyCode != 53 { super.keyDown(with: e) } }   // Esc must never leave full screen
 }
 
-enum Page: String, CaseIterable { case train = "Train", routines = "Routines", lab = "Lab", progress = "Progress", look = "Look", settings = "Settings" }
-enum Stage { case menu, playing, paused, results }
+enum Page: String, CaseIterable { case home = "Home", benchmark = "Benchmark", training = "Training", scenarios = "Scenarios", lab = "Lab", progress = "Progress", look = "Look", settings = "Settings" }
+enum Stage { case menu, playing, paused, results, complete }
+/// A playlist being played.
+struct Session: Equatable { var list: Playlist, index: Int; var item: PlayItem { list.items[index] } }
+/// Something worth celebrating on the results screen.
+struct RankUp: Equatable { var rank: Int, what: String }
 
 final class AppModel: ObservableObject {
     @Published var settings: Settings { didSet { if settings != oldValue { settingsChanged(oldValue) } } }
-    @Published var page: Page = .train { didSet { updatePreview() } }
+    @Published var page: Page = .home { didSet { updatePreview() } }
     @Published var stage: Stage = .menu
     @Published var result: RunResult?
     @Published var previousBest: Double?
@@ -47,15 +51,34 @@ final class AppModel: ObservableObject {
     weak var window: NSWindow?
     var host: NSView?
     private(set) var current: ScenarioSpec?
-    @Published var routine: Routine?
-    @Published var routineIndex = 0
-    private var saveTimer: Timer?
+    @Published var session: Session?
+    @Published var log: TrainingLog { didSet { if log != oldValue { log.save() } } }
+    @Published private(set) var standing = Standing()
+    @Published var rankUps: [RankUp] = []
+    @Published var autoLeft: Int?                       // seconds until a playlist moves on by itself
+    @Published var benchTier = 0
+    @Published var training: TrainingTab = .daily
+    @Published var trainingPick: [TrainingTab: String] = [:]
+    /// Runs since the current playlist was opened, for its summary.
+    private(set) var sessionRuns: [(run: RunResult, best: Bool)] = []
+    private var saveTimer: Timer?, autoTimer: Timer?
 
-    init() { settings = Store.loadSettings() }
+    init() {
+        settings = Store.loadSettings(); log = TrainingLog.load()
+        standing = Standing(history.best); benchTier = standing.difficulty
+    }
 
     var allScenarios: [Scenario] { Catalog.all }
     func spec(_ id: String, _ tier: Int? = nil) -> ScenarioSpec? {
-        Catalog.byId[id]?.spec(tier ?? settings.tier) ?? settings.custom.first { $0.id == id }
+        Catalog.byId[id]?.spec(tier ?? (Benchmark.isBenchmark(id) ? benchTier : settings.tier)) ?? settings.custom.first { $0.id == id }
+    }
+    func name(_ id: String) -> String { Catalog.byId[id]?.name ?? settings.custom.first { $0.id == id }?.name ?? "Missing scenario" }
+    /// The next score to aim for, and what it earns.
+    func target(_ id: String, _ tier: Int) -> (score: Int, label: String)? {
+        let best = history.best(id, tier) ?? 0
+        if let th = Rank.thresholds(id, tier), let i = th.firstIndex(where: { best < Double($0) }) { return (th[i], Rank.names[tier * 4 + i + 1]) }
+        if let th = Stars.thresholds(id, tier), let i = th.firstIndex(where: { best < Double($0) }) { return (th[i], "\(i + 1) star\(i == 0 ? "" : "s")") }
+        return nil
     }
 
     // MARK: settings
@@ -76,27 +99,73 @@ final class AppModel: ObservableObject {
         engine?.preview(s)
     }
 
+    func refresh() { standing = Standing(history.best); benchTier = standing.difficulty; historyStamp += 1 }
+
     // MARK: flow
     func play(_ s: ScenarioSpec) {
-        current = s; stage = .playing
+        current = s; stopAuto(); stage = .playing
         host?.isHidden = true                      // nothing may sit above the Metal layer, or macOS has to composite
-        engine.preview(nil); engine.play(s)
+        engine.preview(nil); engine.play(s, info: info(s))
         if let w = window { w.makeFirstResponder(w.contentView); input.capture(in: w) }
     }
-    func playSelected() { routine = nil; if let s = spec(selected) { play(s) } }
-    func start(_ r: Routine) { routine = r; routineIndex = 0; if let s = spec(r.items[0]) { play(s) } }
+    /// What the player sees while they wait for the countdown, and the run to pace against.
+    private func info(_ s: ScenarioSpec) -> RunInfo {
+        var parts: [String] = []
+        if let q = session, q.item.id == s.id { parts.append("Run \(min(log.done(q.list)[q.index] + 1, q.item.runs)) of \(q.item.runs)") }
+        let b = history.bestRun(s.id, s.tier)
+        if let b { parts.append("Best \(fmt(b.score))") }
+        if let t = target(s.id, s.tier) { parts.append("\(t.label) at \(fmt(Double(t.score)))") }
+        return RunInfo(note: parts.joined(separator: "    "), pace: b?.timeline ?? [])
+    }
+    func playOne(_ id: String, _ tier: Int? = nil) { session = nil; if let s = spec(id, tier) { play(s) } }
+    func playSelected() { playOne(selected) }
+    /// Opens a playlist where it was left, or at a chosen scenario.
+    func start(_ p: Playlist, at: Int? = nil) {
+        guard !p.items.isEmpty else { return }
+        if at == nil, log.next(p) == nil { log.reset(p) }
+        sessionRuns = []; session = Session(list: p, index: at ?? log.next(p) ?? 0); playItem()
+    }
+    private func playItem() {
+        guard let q = session else { return }
+        if let s = spec(q.item.id, q.item.tier) { play(s) } else { log.skip(q.list, q.index); next() }     // a deleted lab scenario
+    }
     func again() { if let s = current { play(s) } }
     func next() {
-        guard let r = routine else { return again() }
-        if routineIndex + 1 < r.items.count { routineIndex += 1; if let s = spec(r.items[routineIndex]) { play(s) } } else { routine = nil; toMenu() }
+        stopAuto()
+        guard let q = session else { return again() }
+        if let i = log.next(q.list, from: q.index) { session!.index = i; playItem() } else { complete(q.list) }
+    }
+    func skipItem() { guard let q = session else { return }; log.skip(q.list, q.index); next() }
+    private func complete(_ p: Playlist) {
+        engine.stop(); input.release()
+        if !log.finished.contains(where: { $0.id == p.id && TrainingLog.day($0.date) == TrainingLog.day() }) { log.finished.append(.init(id: p.id, name: p.name, date: Date(), runs: log.done(p).reduce(0, +))) }
+        stage = .complete; host?.isHidden = false
+    }
+    func stopAuto() { autoTimer?.invalidate(); autoTimer = nil; if autoLeft != nil { autoLeft = nil } }
+    private func startAuto() {
+        guard session != nil, settings.hud.autoNext > 0, NSApp.isActive else { return }
+        autoLeft = settings.hud.autoNext
+        autoTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let s = self, let l = s.autoLeft else { return }
+            if s.stage != .results { s.stopAuto() } else if l <= 1 { s.next() } else { s.autoLeft = l - 1 }
+        }
     }
     func pause() { guard stage == .playing else { return }; engine.pause(); input.release(); stage = .paused; host?.isHidden = false }
     func resume() { guard stage == .paused else { return }; stage = .playing; host?.isHidden = true; engine.resume(); if let w = window { input.capture(in: w) } }
-    func toMenu() { engine.stop(); input.release(); stage = .menu; host?.isHidden = false; routine = nil; updatePreview() }
+    func toMenu() { engine.stop(); input.release(); stage = .menu; host?.isHidden = false; stopAuto(); session = nil; updatePreview() }
     func finished(_ r: RunResult) {
         input.release()
-        previousBest = history.best(r.scenario, r.tier); history.add(r)
-        result = r; historyStamp += 1; stage = .results; host?.isHidden = false
+        let old = standing
+        previousBest = history.best(r.scenario, r.tier); history.add(r); rankUps = []
+        if Benchmark.isBenchmark(r.scenario) {
+            standing = Standing(history.best)
+            func rank(_ v: Double?) -> Int { (Rank.thresholds(r.scenario, r.tier) ?? []).filter { (v ?? 0) >= Double($0) }.count }
+            if rank(r.score) > rank(previousBest) { rankUps.append(RankUp(rank: r.tier * 4 + rank(r.score), what: r.name)) }
+            if standing.rank > old.rank { rankUps.insert(RankUp(rank: standing.rank, what: "overall"), at: 0) }
+        }
+        sessionRuns.append((r, r.score > (previousBest ?? 0)))
+        if let q = session, q.item.id == r.scenario, q.item.tier == r.tier || Catalog.byId[r.scenario] == nil { log.mark(q.list, q.index) }
+        result = r; historyStamp += 1; stage = .results; host?.isHidden = false; startAuto()
     }
 
     /// Keys handled outside text fields.
@@ -104,13 +173,14 @@ final class AppModel: ObservableObject {
         if bindingFire { bindingFire = false; if c != 53 { settings.aim.fireKey = Int(c) }; return true }
         switch (stage, c) {
         case (.playing, 53): pause(); return true
-        case (.playing, 15): engine.play(current!); return true
+        case (.playing, 15): engine.play(current!, info: info(current!)); return true
         case (.paused, 53): resume(); return true
         case (.paused, 15), (.results, 15): again(); return true
         case (.results, 36), (.results, 49): next(); return true
-        case (.results, 53): toMenu(); return true
+        case (.results, 4) where autoLeft != nil: stopAuto(); return true          // H holds the results
+        case (.results, 53), (.complete, 53), (.complete, 36), (.complete, 49): toMenu(); return true
         case (.menu, 53): if window?.firstResponder is NSTextView { window?.makeFirstResponder(nil) }; return true
-        case (.menu, 36) where page == .train && settings.seenSetup && !(window?.firstResponder is NSTextView): playSelected(); return true
+        case (.menu, 36) where page == .scenarios && settings.seenSetup && !(window?.firstResponder is NSTextView): playSelected(); return true
         default: return false
         }
     }
@@ -200,16 +270,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if model.screenName != name { model.screenName = name }
     }
     private var pendingMove = false
-    private func move(to s: NSScreen) { let v = s.visibleFrame, f = window.frame; window.setFrameOrigin(NSPoint(x: v.midX - f.width / 2, y: v.midY - f.height / 2)) }
+    private func move(to s: NSScreen) {
+        let v = s.visibleFrame, w = min(window.frame.width, v.width), h = min(window.frame.height, v.height)
+        window.setFrame(NSRect(x: v.midX - w / 2, y: v.midY - h / 2, width: w, height: h), display: true)
+    }
     func windowDidExitFullScreen(_ n: Notification) {
-        if pendingMove { pendingMove = false; move(to: chosenScreen()) }
+        if pendingMove { pendingMove = false; relocate = true }      // macOS still has the window for a moment, so move it at the next check
         modeChanged()
     }
     // The setting decides the window mode. Any change that did not come from it is undone.
-    private var changing = false, failures = 0
+    private var changing = false, failures = 0, relocate = false
     func applyWindowMode() {
         let full = window.styleMask.contains(.fullScreen), want = model.settings.video.fullscreen && !windowed && !pendingMove
-        guard !changing, full != want else { return }
+        guard !changing else { return }
+        if relocate && !full { relocate = false; move(to: chosenScreen()) }
+        guard full != want else { return }
+        // Full screen opens on whichever display holds the window, and macOS may have put a new window on another one.
+        if want && window.screen != chosenScreen() { move(to: chosenScreen()) }
         changing = true; window.switchFullScreen()
         // If macOS drops the request there is no callback at all, so look again.
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in if let s = self, s.changing { s.modeFailed() } }
@@ -236,7 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillEnterFullScreen(_ n: Notification) { changing = true; model.pause() }
     func windowWillExitFullScreen(_ n: Notification) { changing = true; model.pause() }
     func windowDidResignKey(_ n: Notification) { model.pause() }
-    func applicationDidResignActive(_ n: Notification) { model.pause() }
+    func applicationDidResignActive(_ n: Notification) { model.pause(); model.stopAuto() }
     func windowWillClose(_ n: Notification) { NSApp.terminate(nil) }
     func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ n: Notification) { model.input.release(); Store.save(model.settings); model.history.flush() }
