@@ -44,7 +44,7 @@ enum UIShots {
             let r = run("b.threadline", 1, 0.66), k = (Rank.thresholds(r.scenario, 1) ?? []).filter { r.score >= Double($0) }.count
             m.session = Session(list: day, index: 5); m.previousBest = r.score - 212; m.result = r; m.rankUps = [RankUp(rank: 4 + k, what: "Threadline")]; m.autoLeft = 4
         }))
-        steps.append(("results-reaction", { m.session = nil; m.autoLeft = nil; m.rankUps = []; m.previousBest = 640; m.result = run("greenlight", 1, 0.6) }))
+        steps.append(("results-reaction", { m.session = nil; m.autoLeft = nil; m.rankUps = []; m.previousBest = 640; m.result = { var r = run("greenlight", 1, 0.6); r.fps = 96; return r }() }))
         steps.append(("complete", { m.session = Session(list: day, index: 5); m.stage = .complete }))
         steps.append(("paused", { m.stage = .paused }))
         steps.append(("setup", { m.session = nil; m.stage = .menu; m.page = .home; m.settings.seenSetup = false }))

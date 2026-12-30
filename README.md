@@ -8,8 +8,8 @@
 
 A ranked benchmark, a daily training method, routines for your game, and a look you can make your own.
 
-![macOS 15 or later](https://img.shields.io/badge/macOS-15_or_later-3a4150?style=flat-square)
-![Apple silicon](https://img.shields.io/badge/Apple_silicon-only-3a4150?style=flat-square)
+![macOS 12 or later](https://img.shields.io/badge/macOS-12_or_later-3a4150?style=flat-square)
+![Apple silicon and Intel](https://img.shields.io/badge/Mac-Apple_silicon_%2B_Intel-3a4150?style=flat-square)
 ![Swift and Metal](https://img.shields.io/badge/Swift-Metal-ff5a36?style=flat-square)
 ![No dependencies](https://img.shields.io/badge/dependencies-none-6fc3a7?style=flat-square)
 
@@ -25,7 +25,7 @@ A ranked benchmark, a daily training method, routines for your game, and a look 
 
 The fovea is the small spot in your eye that sees sharpest. The app is built around two ideas:
 
-- **It should feel instant.** Fovea is written in Swift and Metal for Apple silicon. On an M4 MacBook Air with a 200 Hz monitor it runs at about 500 fps, and a frame is on screen about 2.4 ms after the mouse is read. [How that was measured](#speed-and-delay).
+- **It should feel instant.** Fovea is written in Swift and Metal for the Mac. On an M4 MacBook Air with a 200 Hz monitor it runs at about 500 fps, and a frame is on screen about 2.4 ms after the mouse is read. [How that was measured](#speed-and-delay).
 - **It should tell you what to train.** A benchmark finds your rank in nine skills, and every playlist follows from it. After each run you see where your shots landed, whether you overshoot or trail, and what to work on next.
 
 It works offline. There are no accounts, ads or tracking, and the app contains no network code.
@@ -43,20 +43,39 @@ It works offline. There are no accounts, ads or tracking, and the app contains n
 
 ## Install
 
-You need a Mac with Apple silicon (M1 or later) and macOS 15 or later. A mouse is best. A trackpad works too.
+Fovea runs on every Mac that can run **macOS 12 Monterey or later**, with Apple silicon or Intel. One download covers both. A mouse is best. A trackpad works too.
+
+<details>
+<summary><b>Which Macs is that?</b></summary>
+<br>
+
+| Mac | Year |
+|---|---|
+| Every Mac with Apple silicon (M1 and later) | 2020 or later |
+| MacBook Air, MacBook Pro | Early 2015 or later |
+| MacBook | Early 2016 or later |
+| iMac | Late 2015 or later |
+| iMac Pro | 2017 |
+| Mac mini | Late 2014 or later |
+| Mac Pro | Late 2013 or later |
+
+To see your macOS version, open the Apple menu and choose **About This Mac**.
+</details>
 
 ### Download the app
 
 1. Get `Fovea.zip` from the [latest release](../../releases/latest) and open it.
 2. Move **Fovea** to your Applications folder and open it.
 3. macOS will say it can't check the app, because it isn't signed with a paid Apple developer account. Click **Done**.
-4. Open **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to the message about Fovea. You only do this once.
+4. Let it through once:
+   - **macOS 15 or later:** open **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to the message about Fovea.
+   - **macOS 12 to 14:** hold Control, click Fovea, choose **Open**, then **Open** again.
 
 If you would rather not do that, build it yourself. It takes about a minute.
 
 ### Build it yourself
 
-You need Apple's Command Line Tools, not the full Xcode. If you don't have them, run `xcode-select --install`.
+You need Apple's Command Line Tools, version 16 or later, not the full Xcode. If you don't have them, run `xcode-select --install`.
 
 ```bash
 git clone https://github.com/mehullakra/fovea.git
@@ -404,7 +423,7 @@ Check that the DPI in Settings matches your mouse, and that your field of view m
 <summary><b>The frame rate is low</b></summary>
 <br>
 
-Make sure you're in full screen, then open Settings and check which display Fovea is using. If your Mac is slower, lower Edge smoothing first and Render resolution second. Low Power Mode also reduces speed.
+Make sure you're in full screen, then open Settings and check which display Fovea is using. On an older Mac, lower Edge smoothing first and Render resolution second. On Intel Macs Fovea starts with lighter settings, and after a run it tells you if your Mac couldn't keep up with your display. Low Power Mode also reduces speed.
 </details>
 
 <details>
@@ -422,10 +441,10 @@ Settings, scores and saved scenarios are in `~/Library/Application Support/Fovea
 </details>
 
 <details>
-<summary><b>Does it run on Intel Macs, Windows or Linux?</b></summary>
+<summary><b>Does it run on Windows or Linux?</b></summary>
 <br>
 
-No. It depends on Metal features that only Apple silicon has.
+No. It's built on Metal and other parts of macOS.
 </details>
 
 ---
@@ -438,7 +457,7 @@ Fovea is a Swift package with no outside dependencies: about 6,500 lines of Swif
 ./build.sh
 ```
 
-This creates `dist/Fovea.app`. Use `./build.sh install` to copy it to `~/Applications` as well, which replaces the copy already there. `./build.sh zip` makes `dist/Fovea.zip` for a release.
+This creates `dist/Fovea.app`. Use `./build.sh install` to copy it to `~/Applications` as well, which replaces the copy already there. These build for the Mac you're on. `./build.sh universal` builds for Apple silicon and Intel together, and `./build.sh zip` does the same and makes `dist/Fovea.zip` for a release.
 
 ### Where things are
 
@@ -541,18 +560,19 @@ FOVEA_DATA=$(mktemp -d) dist/Fovea.app/Contents/MacOS/Fovea --windowed --e2e
 ### Good to know
 
 - The menus use a small `@Local` wrapper instead of `@State`. The Command Line Tools don't include the SwiftUI macro plugin that `@State` needs in this SDK.
+- Apple GPUs keep edge smoothing and depth in on-chip memory. Intel and AMD GPUs can't, so `Renderer.tiled` picks the right kind of memory. Set `FOVEA_GPU=generic` to try the Intel path on Apple silicon.
 - `Pars.swift` is generated. Run `--calibrate` again after changing a scenario, `Sim.swift` or `Bot.swift`.
 - The app is signed for local use only, not notarised by Apple. That's why downloads show a warning.
 
 ## Status
 
-This is version 1.1. The automated tests pass on an M4 MacBook Air with macOS 27.2 and Swift 6.4, which is the only setup tested so far. Still to try: older versions of macOS, other Macs, ProMotion displays, Direct HID, and training sessions long enough to heat up the Mac.
+This is version 1.2. The automated tests pass on an M4 MacBook Air with macOS 27.3 and Swift 6.4. The Intel version passes the same tests there through Rosetta, with the graphics code that Intel and AMD GPUs use. It hasn't run on a real Intel Mac or an older macOS yet, so reports from those are especially welcome. Also still to try: ProMotion displays, Direct HID, and training sessions long enough to heat up the Mac.
 
 Found a problem? [Open an issue](../../issues) with your Mac model, macOS version and display. If it's about speed, include the output of `--bench`.
 
 ## Credits
 
-The benchmark, the daily method and the focus playlists are modelled on the work of [Voltaic](https://voltaic.gg), whose benchmarks and Voltaic Daily Improvement Method (by Lowgravity56 and 4rk) shaped how people train aim. The energy formula follows Voltaic's open source [energy-calculation](https://github.com/VoltaicHQ/energy-calculation). Fovea's scenarios, names, texts and rank scores are its own, and it isn't connected to or endorsed by Voltaic.
+The benchmark, the daily method and the focus playlists are modelled on the work of [Voltaic](https://voltaic.gg), whose benchmarks and Voltaic Daily Improvement Method (by Lowgravity56 and 4rk) shaped how people train aim. The energy formula follows Voltaic's open source [energy-calculation](https://github.com/VoltaicHQ/energy-calculation). Fovea's scenarios, names, texts and rank scores are its own, and it isn't connected to or endorsed by Voltaic. Game names belong to their owners, who aren't connected to Fovea either.
 
 ## Licence
 

@@ -232,7 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.input.start(); model.input.setSource(model.settings.input); model.hidStatus = model.input.hidStatus
         model.engine.apply(model.settings)
         let h = NSHostingView(rootView: RootView().environmentObject(model))
-        h.frame = root.bounds; h.autoresizingMask = [.width, .height]; h.sizingOptions = []
+        h.frame = root.bounds; h.autoresizingMask = [.width, .height]; if #available(macOS 13, *) { h.sizingOptions = [] }
         root.addSubview(h); model.host = h
         metal.onResize = { [weak self] in self?.layoutChanged(moveDisplay: false) }
         layoutChanged(moveDisplay: false)

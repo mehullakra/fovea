@@ -177,7 +177,7 @@ struct PlaylistView: View {
         return HStack(spacing: S(14)) {
             HStack(spacing: S(4)) { ForEach(0..<min(it.runs, 8), id: \.self) { r in Circle().fill(r < n ? Color.accent : Color.line).frame(width: S(7), height: S(7)) } }.frame(width: S(62), alignment: .leading).accessibilityLabel("\(n) of \(it.runs) runs done")
             VStack(alignment: .leading, spacing: S(1)) {
-                Text(m.name(it.id)).font(.ui(14, Benchmark.isBenchmark(it.id) ? .semibold : .regular)).foregroundStyle(skipped || full ? Color.dim : .text).strikethrough(skipped)
+                Text(m.name(it.id)).strikethrough(skipped).font(.ui(14, Benchmark.isBenchmark(it.id) ? .semibold : .regular)).foregroundStyle(skipped || full ? Color.dim : .text)
                 Text(Benchmark.isBenchmark(it.id) ? "Benchmark, \(Benchmark.difficulties[min(it.tier, 2)])" : tierName(it.id, it.tier)).font(.ui(11.5)).foregroundStyle(Benchmark.isBenchmark(it.id) ? Color.accent : .faint)
             }.frame(width: S(210), alignment: .leading)
             if let t = sp?.type { TypeTag(type: t).frame(width: S(100), alignment: .leading) }

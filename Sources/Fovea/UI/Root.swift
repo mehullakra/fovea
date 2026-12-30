@@ -19,7 +19,7 @@ struct RootView: View {
                 }.background(m.page == .look ? Color.clear : Color.ink)
                 if !m.settings.seenSetup { SetupView() }
             }
-        }.id(m.uiScale).scrollIndicators(.never).foregroundStyle(Color.text).tint(.accent).ignoresSafeArea()
+        }.id(m.uiScale).plainScrolling().foregroundStyle(Color.text).tint(.accent).ignoresSafeArea()
     }
 }
 
@@ -95,9 +95,9 @@ struct Field: View {
             Text(label).font(.ui(12.5)).foregroundStyle(Color.dim)
             TextField("", text: $t).textFieldStyle(.plain).font(.num(15)).padding(.horizontal, S(10)).frame(height: S(34)).background(RoundedRectangle(cornerRadius: S(7)).fill(Color.raised)).overlay(RoundedRectangle(cornerRadius: S(7)).stroke(f ? Color.accent : Color.line))
                 .focused($f).onSubmit { t = shown }.onAppear { t = shown; before = v }
-                .onChange(of: t) { _, _ in edited() }
-                .onChange(of: f) { _, on in typed = -1; before = v; if !on { t = shown } }
-                .onChange(of: v) { _, n in if n != typed { typed = -1; before = n; t = shown } }
+                .watch(t) { _ in edited() }
+                .watch(f) { on in typed = -1; before = v; if !on { t = shown } }
+                .watch(v) { n in if n != typed { typed = -1; before = n; t = shown } }
         }.frame(maxWidth: .infinity)
     }
 }

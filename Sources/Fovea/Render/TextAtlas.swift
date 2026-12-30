@@ -13,7 +13,7 @@ final class TextAtlas {
     private var heights: [Float] = []
     let scale: Float
 
-    init(device: MTLDevice, scale: Float) {
+    init(device: MTLDevice, scale: Float, storage: MTLStorageMode) {
         self.scale = scale
         let sizes: [CGFloat] = [13, 20, 34, 84].map { $0 * CGFloat(scale) }
         let weights: [NSFont.Weight] = [.medium, .semibold, .semibold, .bold]
@@ -45,7 +45,7 @@ final class TextAtlas {
             NSGraphicsContext.restoreGraphicsState()
         }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: W, height: H, mipmapped: false)
-        d.usage = .shaderRead; d.storageMode = .shared
+        d.usage = .shaderRead; d.storageMode = storage
         texture = device.makeTexture(descriptor: d)!
         texture.replace(region: MTLRegionMake2D(0, 0, W, H), mipmapLevel: 0, withBytes: px, bytesPerRow: W)
         glyphs = Face.allCases.map { _ in [] }

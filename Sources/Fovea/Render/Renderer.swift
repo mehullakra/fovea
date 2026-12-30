@@ -23,6 +23,10 @@ struct SceneData {
 final class Renderer {
     static let format = MTLPixelFormat.bgra8Unorm_srgb
     let device: MTLDevice, queue: MTLCommandQueue
+    /// Apple GPUs draw in on-chip tile memory and share textures with the CPU. Intel and AMD GPUs in older Macs do neither.
+    let tiled: Bool
+    private var cpuTexture: MTLStorageMode { tiled ? .shared : .managed }
+    static func isTiled(_ d: MTLDevice) -> Bool { d.supportsFamily(.apple1) && ProcessInfo.processInfo.environment["FOVEA_GPU"] != "generic" }
     private let lib: MTLLibrary
     private(set) var target = TargetLook(), arena = ArenaLook()
     private var samples = 4
@@ -40,16 +44,17 @@ final class Renderer {
     static let maxInst = 1024, maxSprites = 4096, maxHud = 2048
 
     init(device: MTLDevice, scale: Float) throws {
-        self.device = device; queue = device.makeCommandQueue(maxCommandBufferCount: 8)!
-        let o = MTLCompileOptions(); o.mathMode = .fast
+        self.device = device; tiled = Self.isTiled(device); queue = device.makeCommandQueue(maxCommandBufferCount: 8)!
+        let cpu: MTLStorageMode = Self.isTiled(device) ? .shared : .managed
+        let o = MTLCompileOptions(); if #available(macOS 15, *) { o.mathMode = .fast } else { o.fastMathEnabled = true }
         lib = try device.makeLibrary(source: shaderSource, options: o)
         func ds(_ f: MTLCompareFunction, _ w: Bool) -> MTLDepthStencilState { let d = MTLDepthStencilDescriptor(); d.depthCompareFunction = f; d.isDepthWriteEnabled = w; return device.makeDepthStencilState(descriptor: d)! }
         depthW = ds(.less, true); depthR = ds(.less, false); depthOff = ds(.always, false)
         let c = Meshes.capsule(); capsuleN = c.count
         capsule = device.makeBuffer(bytes: c, length: MemoryLayout<Vertex>.stride * c.count, options: .storageModeShared)!
-        func tex(_ t: MTLTextureType) -> MTLTexture { let d = MTLTextureDescriptor(); d.textureType = t; d.pixelFormat = .rgba8Unorm_srgb; d.width = 1; d.height = 1; d.usage = .shaderRead; return device.makeTexture(descriptor: d)! }
+        func tex(_ t: MTLTextureType) -> MTLTexture { let d = MTLTextureDescriptor(); d.textureType = t; d.pixelFormat = .rgba8Unorm_srgb; d.width = 1; d.height = 1; d.usage = .shaderRead; d.storageMode = cpu; return device.makeTexture(descriptor: d)! }
         sky = tex(.typeCube); image = tex(.type2D)
-        atlas = TextAtlas(device: device, scale: scale)
+        atlas = TextAtlas(device: device, scale: scale, storage: cpu)
         for _ in 0..<3 {
             func b(_ n: Int) -> MTLBuffer { device.makeBuffer(length: n, options: [.storageModeShared, .hazardTrackingModeUntracked])! }
             slots.append(Slot(uni: b(1024), inst: b(MemoryLayout<Instance>.stride * Self.maxInst), sprites: b(MemoryLayout<Sprite>.stride * Self.maxSprites), hud: b(MemoryLayout<HudQuad>.stride * Self.maxHud)))
@@ -57,7 +62,7 @@ final class Renderer {
         try configure(target: TargetLook(), arena: ArenaLook(), samples: 4, force: true)
     }
 
-    func setScale(_ s: Float) { if s != atlas.scale { atlas = TextAtlas(device: device, scale: s) } }
+    func setScale(_ s: Float) { if s != atlas.scale { atlas = TextAtlas(device: device, scale: s, storage: cpuTexture) } }
 
     func configure(target t: TargetLook, arena a: ArenaLook, samples s: Int, force: Bool = false) throws {
         let s = device.supportsTextureSampleCount(s) ? s : 4
@@ -107,7 +112,7 @@ final class Renderer {
         imageKey = arena.imagePath
         let k = min(1, 4096 / CGFloat(max(img.width, img.height))), w = max(1, Int(CGFloat(img.width) * k)), h = max(1, Int(CGFloat(img.height) * k))
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb, width: w, height: h, mipmapped: true)
-        d.usage = [.shaderRead, .renderTarget]
+        d.usage = [.shaderRead, .renderTarget]; d.storageMode = cpuTexture
         guard let t = device.makeTexture(descriptor: d) else { return }
         var px = [UInt8](repeating: 0, count: w * h * 4)
         px.withUnsafeMutableBytes { b in
@@ -126,10 +131,10 @@ final class Renderer {
         let key = "\(arena.style)|\(arena.wall)|\(arena.line)|\(arena.floor)|\(arena.accent)|\(imageKey)"
         guard key != skyKey else { return }
         skyKey = key
-        let n = 2048
+        let n = tiled ? 2048 : 1024                 // slower GPUs bake a smaller sky
         let d = MTLTextureDescriptor.textureCubeDescriptor(pixelFormat: .bgra8Unorm_srgb, size: n, mipmapped: true)
         d.usage = [.renderTarget, .shaderRead]; d.storageMode = .private
-        guard let t = device.makeTexture(descriptor: d), let cb = queue.makeCommandBuffer() else { return }
+        guard let t = device.makeTexture(descriptor: d) else { return }
         let p = try pipeline("bg_v", "sky_f", blend: false, samples: 1, depth: false)
         let faces: [(V3, V3, V3)] = [
             (V3(0,0,-1), V3(0,1,0), V3(1,0,0)), (V3(0,0,1), V3(0,1,0), V3(-1,0,0)), (V3(1,0,0), V3(0,0,-1), V3(0,1,0)),
@@ -138,17 +143,17 @@ final class Renderer {
         for i in 0..<6 {
             let r = MTLRenderPassDescriptor()
             r.colorAttachments[0].texture = t; r.colorAttachments[0].slice = i; r.colorAttachments[0].loadAction = .dontCare; r.colorAttachments[0].storeAction = .store
-            guard let e = cb.makeRenderCommandEncoder(descriptor: r) else { continue }
+            // One submission per face, so a slow GPU never works long enough for macOS to stop it.
+            guard let cb = queue.makeCommandBuffer(), let e = cb.makeRenderCommandEncoder(descriptor: r) else { continue }
             e.setRenderPipelineState(p)
             // Cube maps are left-handed; the world is right-handed, so z flips here and on lookup.
             let m = V3(1, 1, -1)
             var f = [SIMD4(faces[i].0 * m, 0), SIMD4(faces[i].1 * m, 0), SIMD4(faces[i].2 * m, 0)]
             e.setFragmentBytes(&u, length: MemoryLayout<FrameUniforms>.stride, index: 0)
             e.setFragmentBytes(&f, length: 48, index: 1); e.setFragmentTexture(image, index: 0)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); e.endEncoding()
+            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); e.endEncoding(); cb.commit()
         }
-        if let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: t); b.endEncoding() }
-        cb.commit(); cb.waitUntilCompleted()
+        if let cb = queue.makeCommandBuffer(), let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: t); b.endEncoding(); cb.commit(); cb.waitUntilCompleted() }
         sky = t
     }
 
@@ -166,7 +171,7 @@ final class Renderer {
         if let d = depth, d.width == w, d.height == h, d.sampleCount == samples { return }
         func make(_ f: MTLPixelFormat) -> MTLTexture? {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: f, width: w, height: h, mipmapped: false)
-            d.usage = .renderTarget; d.storageMode = .memoryless      // lives only in on-chip tile memory
+            d.usage = .renderTarget; d.storageMode = tiled ? .memoryless : .private      // on Apple GPUs it lives only in tile memory
             if samples > 1 { d.textureType = .type2DMultisample; d.sampleCount = samples }
             return device.makeTexture(descriptor: d)
         }
@@ -242,8 +247,9 @@ final class Renderer {
     /// Offscreen render, used for screenshots and visual tests.
     func snapshot(_ s: SceneData, _ w: Int, _ h: Int) -> CGImage? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.format, width: w, height: h, mipmapped: false)
-        d.usage = [.renderTarget, .shaderRead]; d.storageMode = .shared
+        d.usage = [.renderTarget, .shaderRead]; d.storageMode = cpuTexture
         guard let t = device.makeTexture(descriptor: d), let cb = encode(s, to: t) else { return nil }
+        if !tiled, let b = cb.makeBlitCommandEncoder() { b.synchronize(resource: t); b.endEncoding() }
         cb.commit(); cb.waitUntilCompleted()
         if let e = cb.error { print("GPU error:", e) }
         var px = [UInt8](repeating: 0, count: w * h * 4)

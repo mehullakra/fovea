@@ -14,7 +14,14 @@ extension Color {
 extension Font {
     static func ui(_ s: CGFloat, _ w: Font.Weight = .regular) -> Font { .system(size: S(s), weight: w) }
     static func num(_ s: CGFloat, _ w: Font.Weight = .semibold) -> Font { .system(size: S(s), weight: w).monospacedDigit() }
-    static func title(_ s: CGFloat) -> Font { .system(size: S(s), weight: .bold).width(.expanded) }
+    static func title(_ s: CGFloat) -> Font { let f = Font.system(size: S(s), weight: .bold); if #available(macOS 13, *) { return f.width(.expanded) }; return f }
+}
+/// Stand-ins for SwiftUI features that older macOS versions lack.
+extension View {
+    @ViewBuilder func watch<V: Equatable>(_ v: V, _ f: @escaping (V) -> Void) -> some View {
+        if #available(macOS 14, *) { onChange(of: v) { _, n in f(n) } } else { onChange(of: v, perform: f) }
+    }
+    @ViewBuilder func plainScrolling() -> some View { if #available(macOS 13, *) { scrollIndicators(.never) } else { self } }
 }
 func fmt(_ x: Double) -> String { x.isFinite ? Int(x.rounded()).formatted(.number.grouping(.automatic)) : "0" }
 
@@ -137,7 +144,7 @@ struct Swatch: View {
                 }
                 HStack {
                     Text("#").foregroundStyle(Color.dim)
-                    TextField("Hex", text: $hex).textFieldStyle(.roundedBorder).frame(width: S(90)).onChange(of: hex) { _, h in
+                    TextField("Hex", text: $hex).textFieldStyle(.roundedBorder).frame(width: S(90)).watch(hex) { h in
                         let s = h.replacingOccurrences(of: "#", with: "").uppercased()
                         if s.count == 6, s != code, let v = UInt32(s, radix: 16) { c = RGB(v) }
                     }

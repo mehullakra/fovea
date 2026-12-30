@@ -1,3 +1,4 @@
+import Metal
 import Foundation
 import simd
 
@@ -254,9 +255,15 @@ enum Store {
         guard let d = try? JSONSerialization.data(withJSONObject: m) else { return nil }
         return try? JSONDecoder().decode(T.self, from: d)
     }
+    /// Sensible picture quality for the Mac's own graphics. Everything can be changed in Settings.
+    static func firstRun() -> Settings {
+        var s = Settings()
+        if let d = MTLCreateSystemDefaultDevice(), !Renderer.isTiled(d) { s.video.msaa = 2; if d.isLowPower || ProcessInfo.processInfo.environment["FOVEA_GPU"] == "generic" { s.video.renderScale = 0.75 } }
+        return s
+    }
     static func loadSettings() -> Settings {
         let u = dir.appendingPathComponent("settings.json")
-        guard let d = try? Data(contentsOf: u) else { return Settings() }
+        guard let d = try? Data(contentsOf: u) else { return firstRun() }
         if let s = merged(Settings(), with: d) { return s }
         // Unreadable: keep the old file for recovery rather than overwriting it.
         try? FileManager.default.copyItem(at: u, to: dir.appendingPathComponent("settings.unreadable.json"))

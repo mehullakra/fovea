@@ -63,7 +63,13 @@ void fv_sleep_until(double t) {
     const double spin = 0.00015;
     double now = fv_now();
     if (t - now > spin) mach_wait_until((uint64_t)((t - spin) / tick_scale()));
-    while (fv_now() < t) { __builtin_arm_yield(); }
+    while (fv_now() < t) {
+#if defined(__aarch64__)
+        __builtin_arm_yield();
+#else
+        __builtin_ia32_pause();
+#endif
+    }
 }
 
 // ---------------------------------------------------------------- audio mixer

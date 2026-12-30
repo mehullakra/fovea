@@ -12,7 +12,7 @@ struct ResultsView: View {
                     VStack(alignment: .leading, spacing: S(6)) {
                         Text("\(r.name), \(tierName(r.scenario, r.tier))").font(.ui(16)).foregroundStyle(Color.dim)
                         HStack(alignment: .firstTextBaseline, spacing: S(18)) {
-                            Text(fmt(r.score)).font(.system(size: S(76), weight: .bold).width(.expanded))
+                            Text(fmt(r.score)).font(.title(76))
                             if th != nil { let k = got == 0 ? 0 : r.tier * 4 + got; Text(k == 0 ? "Below \(Rank.names[r.tier * 4 + 1])" : Rank.names[k]).font(.title(26)).foregroundStyle(Color.rank(k)) } else if let stars { StarRow(n: stars, size: 20) }
                         }
                         Text(headline(r, pb)).font(.ui(15)).foregroundStyle(pb ? Color.accent : Color.dim)
@@ -38,7 +38,10 @@ struct ResultsView: View {
                     } else { Button("Play again") { m.again() }.buttonStyle(Press(kind: .primary, big: true)) }
                     if m.session == nil, let n = Catalog.byId[r.scenario]?.tiers, r.tier + 1 < n.count, got >= 4 || (stars ?? 0) >= 4 { Button("Try \(n[r.tier + 1])") { if Benchmark.isBenchmark(r.scenario) { m.benchTier = r.tier + 1 } else if n.count == 5 { m.settings.tier = r.tier + 1 }; m.playOne(r.scenario, r.tier + 1) }.buttonStyle(Press(big: true)) }
                     Button(m.session == nil ? "Back to menu" : "Leave playlist") { m.toMenu() }.buttonStyle(Press(kind: .quiet, big: true)); Spacer()
-                    Text(String(format: "%.0f fps, %.1f ms input to frame", r.fps, r.latency)).font(.num(12.5, .regular)).foregroundStyle(Color.faint)
+                    VStack(alignment: .trailing, spacing: S(3)) {
+                        Text(String(format: "%.0f fps, %.1f ms input to frame", r.fps, r.latency)).font(.num(12.5, .regular)).foregroundStyle(Color.faint)
+                        if let h = slowHz(r) { Text("Slower than your \(h) Hz display. In Settings, lower Edge smoothing or Render resolution.").font(.ui(12)).foregroundStyle(Color.accent) }
+                    }
                 }
                 Text(m.session == nil ? "Return and R replay, Esc goes back" : "Return continues, H holds this page, R replays, Esc leaves").font(.ui(12.5)).foregroundStyle(Color.faint)
             }.padding(S(48)).frame(maxWidth: S(1500), maxHeight: .infinity).frame(maxWidth: .infinity)
@@ -54,6 +57,11 @@ struct ResultsView: View {
     private func caption(_ r: RunResult) -> String {
         if r.scenario == "crossing" { return "Left of centre is early, right is late." }
         return isTrack(r) ? "Shown as if the target moves right. Right of centre is ahead, left is behind." : "Shown as if every flick goes right. Right of centre is overshoot, left is undershoot."
+    }
+    /// The display's refresh rate, if this Mac could not keep up with it.
+    private func slowHz(_ r: RunResult) -> Int? {
+        guard let h = m.window?.screen?.maximumFramesPerSecond, r.fps > 0, r.fps < Double(h) * 0.9, r.elapsedEnough else { return nil }
+        let v = m.settings.video; return v.mode == .capped && v.cap <= h ? nil : h
     }
     private func isTrack(_ r: RunResult) -> Bool { r.shots == 0 }
     private func headline(_ r: RunResult, _ pb: Bool) -> String {

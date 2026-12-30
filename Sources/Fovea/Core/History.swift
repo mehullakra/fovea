@@ -23,6 +23,8 @@ struct RunResult: Codable, Identifiable, Hashable {
     var latency: Double = 0       // ms, input event to frame finished
     var custom = false
     var times: [Float] = []       // reaction time of each target, ms
+    /// Long enough for the average frame rate to mean something.
+    var elapsedEnough: Bool { duration >= 20 }
 }
 
 final class History {
